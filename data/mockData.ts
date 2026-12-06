@@ -441,7 +441,7 @@ Full teardown runs every other day, but the WASH-cycle sanitize at every close s
     content: `Opening checklists, shift handoff, and closing / lock-up. This section is no longer a placeholder.
 
 ### Opening
-Complete the Opening Checklist before doors. GMs enter **starting qty in Toast inventory** for every food SKU they count (tacos, Main Street, pastry, Sysco food). Those items stay on Toast QUANTITY tracking. Do not put food counts into the syrup / coffee inventory catalog.
+Complete the Opening Checklist before doors. GMs enter **starting qty in Toast inventory** for every food SKU they count (tacos, Main Street, pastry, and other food). Those items stay on Toast QUANTITY tracking. Do not put food counts into the syrup / coffee inventory catalog.
 
 ### Shift change
 Brief the incoming lead on 86’d food, low qty, and anything the closer must leftover-count or waste.
@@ -632,7 +632,7 @@ If you have any questions about which site to use or need help with the process,
         title: 'Food counts at open (Toast)',
         type: 'CONTENT',
         content: `<h3>FOOD COUNTS AT OPEN — Playbook V2 §21</h3>
-<p>GMs enter <strong>starting qty in Toast inventory</strong> for every food SKU they count (Main Street Bistro, Lisa Cordero tacos, Sysco food, pastry). Those items stay on Toast QUANTITY tracking through the day.</p>
+<p>GMs enter <strong>starting qty in Toast inventory</strong> for every food SKU they count (Main Street Bistro, Lisa Cordero tacos, pastry, and other food). Those items stay on Toast QUANTITY tracking through the day.</p>
 <p>When qty hits <strong>0</strong>, Toast marks the item sold out / 86. Last-sold time from orders is the check — Manager Hub shows both times.</p>
 <p>Playbook V2 §22: at close, leftover qty and waste qty go on the <strong>food list in the logbook Closing Checklist</strong> every night. Not the syrup catalog. Not Sortly. Not the old Tuesday / Thursday / Saturday Toast waste log.</p>`
       },

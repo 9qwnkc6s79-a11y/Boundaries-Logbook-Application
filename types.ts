@@ -571,8 +571,18 @@ export interface InventoryItem {
   brand?: string;
   category: string;
   storageLocation: string;
+  /** Walk group for the Sunday count: Walk-in/fridge, Freezer, Dry storage, Back stock, Bar/front, Cleaning. */
+  locationGroup?: string;
   vendor: string;
   par: number;
+  /** On hand at or under this flags a reorder. Fall / dormant rows store 0. */
+  reorderPoint?: number;
+  /** Raw par-sheet status (Active, FALL, DORMANT, OVERSTOCK, Carried par, …). */
+  catalogStatus?: string;
+  /** Order-to-par rounds to this many count units. Missing means 1. */
+  packSize?: number;
+  /** Optional dollars per count unit. Waste $ uses it when set. Admins edit it. */
+  unitCost?: number;
   unit?: string;
   active: boolean;
   sortOrder?: number;

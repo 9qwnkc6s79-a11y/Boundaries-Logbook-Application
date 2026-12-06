@@ -2320,7 +2320,7 @@ export const NEW_TRAINING_MODULES: TrainingModule[] = [
 <p>Playbook V2 §21 Opening and §22 Closing. Owen orders food from these numbers. Do it the same way every day.</p>
 <hr>
 <h3>AT OPEN — Playbook V2 §21 Step 9</h3>
-<p>GMs enter <strong>starting qty in Toast inventory</strong> for every food SKU they count (Main Street Bistro, Lisa Cordero tacos, Sysco food, pastry). Those items stay on Toast QUANTITY tracking.</p>
+<p>GMs enter <strong>starting qty in Toast inventory</strong> for every food SKU they count (Main Street Bistro, Lisa Cordero tacos, pastry, and other food). Those items stay on Toast QUANTITY tracking.</p>
 <p>Do not put food into the syrup / coffee inventory catalog.</p>
 <hr>
 <h3>WHEN QTY HITS 0</h3>

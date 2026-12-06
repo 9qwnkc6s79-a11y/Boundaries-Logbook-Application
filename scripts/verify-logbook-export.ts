@@ -408,6 +408,42 @@ const docs: Record<string, unknown> = {
   'food86Events-store-elm': [
     { storeId: 'store-elm', location: 'littleelm', businessDate: '2026-10-05', itemGuid: 'guid-1', itemName: 'Croissant', soldOutAt: '2026-10-05T18:00:00.000Z', source: 'poll' },
   ],
+  'inventoryItems-store-elm': [
+    { id: 'inv-dairy-whole', name: 'Whole milk', unit: 'gallons', par: 33, reorderPoint: 13, vendor: 'Costco', locationGroup: 'Walk-in/fridge', catalogStatus: 'Active', unitCost: 4.5, sortOrder: 6 },
+    { id: 'inv-honey', name: 'Honey', unit: 'bottles', par: 2, reorderPoint: 1, vendor: 'BEK', locationGroup: 'Dry storage', catalogStatus: 'Active', sortOrder: 24 },
+  ],
+  'wasteEntries-store-elm': [
+    {
+      storeId: 'store-elm',
+      businessDate: '2026-10-05',
+      nothingWasted: false,
+      entries: [
+        {
+          id: 'waste-1',
+          itemId: 'inv-dairy-whole',
+          itemName: 'Whole milk',
+          qty: 0.5,
+          unit: 'gallons',
+          reason: 'spilled',
+          shift: 'close',
+          loggedBy: 'u1',
+          loggedByName: 'Alex Manager',
+          loggedAt: '2026-10-05T21:00:00.000Z',
+          unitCost: 4.5,
+          wasteCost: 2.25,
+        },
+      ],
+    },
+    {
+      storeId: 'store-elm',
+      businessDate: '2026-10-06',
+      nothingWasted: true,
+      nothingWastedBy: 'u1',
+      nothingWastedByName: 'Alex Manager',
+      nothingWastedAt: '2026-10-06T21:10:00.000Z',
+      entries: [],
+    },
+  ],
   'submissionsArchive-2026-10': {
     shardCount: 2,
     rows: [],
@@ -462,8 +498,13 @@ try {
   const ok = await call({ location: 'le', start: '2026-10-05', end: '2026-10-06' }, `Bearer ${TOKEN}`);
   assert(ok.statusCode === 200, `handler 200, got ${ok.statusCode} ${JSON.stringify(ok.body)}`);
   assert(fetchCount > before, 'authorized request reads Firestore');
-  const body = ok.body as { days: any[] };
+  const body = ok.body as { days: any[]; catalog: any[] };
   assert(Array.isArray(body.days) && body.days.length === 2, 'response includes every date in the range');
+  assert(Array.isArray(body.catalog) && body.catalog.length === 2, 'catalog is the store item list');
+  assert(body.catalog[0].id === 'inv-dairy-whole' && body.catalog[0].par === 33 && body.catalog[0].reorderPoint === 13, 'catalog keeps par and reorder point');
+  assert(body.catalog[0].vendor === 'Costco' && body.catalog[0].locationGroup === 'Walk-in/fridge' && body.catalog[0].status === 'Active', 'catalog vendor, location group, and status');
+  assert(body.catalog[0].unit === 'gallons' && body.catalog[0].unitCost === 4.5, 'catalog unit and unit cost');
+  assert(body.catalog[1].id === 'inv-honey' && body.catalog[1].vendor === 'BEK', 'catalog walk order');
   assert(body.days[0].date === '2026-10-05' && body.days[1].date === '2026-10-06', 'days are ordered');
 
   const day = body.days[0];
@@ -487,12 +528,15 @@ try {
   assert(day.closingWaste.length === 1 && day.closingWaste[0].itemName === 'Bagel' && day.closingWaste[0].wasteQty === 0, 'closing waste fields');
   assert(day.food86Events.length === 1 && day.food86Events[0].source === 'poll' && day.food86Events[0].itemGuid === 'guid-1', 'food86 events pass through their fields');
   assert(day.inventoryCounts.length === 0, 'Oct 5 has no inventory count');
+  assert(day.wasteEntries.length === 1 && day.wasteEntries[0].itemId === 'inv-dairy-whole' && day.wasteEntries[0].reason === 'spilled' && day.wasteEntries[0].wasteCost === 2.25, 'waste entry fields');
+  assert(day.nothingWasted === false, 'a night with lines is not nothing-wasted');
 
   const nextDay = body.days[1];
   assert(nextDay.checklists.every((c: any) => c.status === 'MISSING'), 'a day with no submissions still lists the three checklists');
   assert(nextDay.inventoryCounts.length === 1 && nextDay.inventoryCounts[0].counts.cups === 4, 'inventory count keeps its counts map');
   assert(nextDay.inventoryCounts[0].submittedByName === 'Alex Manager', 'inventory count keeps submittedByName');
   assert(nextDay.deposits.length === 0 && nextDay.closingWaste.length === 0 && nextDay.food86Events.length === 0, 'empty sections are arrays');
+  assert(nextDay.wasteEntries.length === 0 && nextDay.nothingWasted === true && nextDay.nothingWastedBy === 'Alex Manager', 'nothing wasted day');
 
   const serialized = JSON.stringify(body);
   assert(!serialized.includes('hashed-secret-value'), 'user password hashes are not exported');

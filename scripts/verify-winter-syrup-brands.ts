@@ -83,10 +83,10 @@ for (const storeId of ['store-prosper', 'store-elm'] as const) {
   assert(sfDark?.unit === 'bottles', 'sf dark chocolate unit');
 
   const prosper = storeId === 'store-prosper';
-  assert(cupcakes[0].par === (prosper ? 4 : 0), 'seed cupcake par');
-  assert(ginger[0].par === (prosper ? 2 : 0), 'seed gingerbread par');
-  assert(peppermint?.par === (prosper ? 3 : 0), 'seed peppermint par');
-  assert(sfDark?.par === (prosper ? 1 : 0), 'seed sf dark chocolate par');
+  assert(cupcakes[0].par === 2, 'seed cupcake par is the Dec 2026 sheet');
+  assert(ginger[0].par === (prosper ? 3 : 4), 'seed gingerbread par is the Dec 2026 sheet');
+  assert(peppermint?.par === 3, 'seed peppermint par is the Dec 2026 sheet');
+  assert(sfDark?.par === 2, 'seed sf dark chocolate par is the Dec 2026 sheet');
 
   const yearRoundSf = items.find(entry => entry.id === 'inv-syrup-sf-chocolate');
   assert(yearRoundSf?.name === 'Sugar Free Chocolate (Monin)' && yearRoundSf.brand === 'Monin', 'do not rename year-round Monin sugar free chocolate');

@@ -1,11 +1,14 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { User, UserRole, Store, InventoryItem, InventoryCount } from '../types';
 import {
-  Package, ChevronDown, ChevronRight, Minus, Plus, Send, Search,
-  AlertTriangle, CheckCircle, ShoppingCart, Edit3, Save, X, Trash2,
+  Package, ChevronDown, Minus, Plus, Send, Search,
+  AlertTriangle, CheckCircle, ShoppingCart, Edit3, Save, Trash2,
   Clock, BarChart3, Filter, ChevronUp, PlusCircle, Archive, Warehouse
 } from 'lucide-react';
 import WarehouseView from './WarehouseView';
+import { isUseUpStatus, locationGroupFor, STORAGE_FOR_GROUP, canonicalVendor, WALK_GROUPS } from '../utils/parSheetDec2026';
+import { countDueLabel, countsFromDraft, missingCountIds, parseExplicitCount } from '../utils/inventoryCountDraft';
+import { isAtOrUnderReorder, orderToPar, vendorOrderRollup } from '../utils/orderToPar';
 
 interface InventoryViewProps {
   currentUser: User;
@@ -17,9 +20,6 @@ interface InventoryViewProps {
   onUpdateItems: (items: InventoryItem[]) => Promise<void>;
 }
 
-const STORAGE_LOCATIONS = ['Walk-In Cooler', 'Dry Storage', 'Back Stock', 'Bar/Counter'];
-
-
 const InventoryView: React.FC<InventoryViewProps> = ({
   currentUser, stores, currentStoreId, inventoryItems, inventoryCounts,
   onSubmitCount, onUpdateItems
@@ -28,8 +28,9 @@ const InventoryView: React.FC<InventoryViewProps> = ({
   const isAdmin = currentUser.role === UserRole.ADMIN;
   const [managerTab, setManagerTab] = useState<'count' | 'orders' | 'pars' | 'history' | 'warehouse'>('count');
   const [countDate, setCountDate] = useState(() => new Date().toISOString().split('T')[0]);
-  const [counts, setCounts] = useState<Record<string, number>>({});
-  const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set(['Coffee']));
+  const [counts, setCounts] = useState<Record<string, string>>({});
+  const [countError, setCountError] = useState<string | null>(null);
+  const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set(WALK_GROUPS));
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -56,24 +57,19 @@ const InventoryView: React.FC<InventoryViewProps> = ({
   // Pre-populate counts from latest count as reference
   const lastCountValues = useMemo(() => latestCount?.counts || {}, [latestCount]);
 
-  // Group items by category for the count form
-  const itemsByCategory = useMemo(() => {
+  const itemsByLocation = useMemo(() => {
     const map: Record<string, InventoryItem[]> = {};
+    for (const group of WALK_GROUPS) map[group] = [];
     for (const item of activeItems) {
-      if (!map[item.category]) map[item.category] = [];
-      map[item.category].push(item);
+      const group = locationGroupFor(item);
+      if (!map[group]) map[group] = [];
+      map[group].push(item);
+    }
+    for (const group of Object.keys(map)) {
+      map[group].sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999));
     }
     return map;
   }, [activeItems]);
-
-  // Ordered category list (preserving seed order via first item's sortOrder)
-  const categoryOrder = useMemo(() => {
-    return Object.keys(itemsByCategory).sort((a, b) => {
-      const aFirst = itemsByCategory[a][0]?.sortOrder ?? 999;
-      const bFirst = itemsByCategory[b][0]?.sortOrder ?? 999;
-      return aFirst - bFirst;
-    });
-  }, [itemsByCategory]);
 
   // Vendors list
   const vendors = useMemo(() => {
@@ -96,12 +92,33 @@ const InventoryView: React.FC<InventoryViewProps> = ({
     });
   };
 
-  const updateCount = useCallback((itemId: string, value: number) => {
-    setCounts(prev => ({ ...prev, [itemId]: Math.max(0, value) }));
+  const setCountDraft = useCallback((itemId: string, raw: string) => {
+    setCountError(null);
+    setCounts(prev => ({ ...prev, [itemId]: raw }));
+  }, []);
+
+  const stepCount = useCallback((itemId: string, delta: number) => {
+    setCountError(null);
+    setCounts(prev => {
+      const current = parseExplicitCount(prev[itemId]);
+      const next = current === null ? (delta > 0 ? 1 : 0) : Math.max(0, current + delta);
+      return { ...prev, [itemId]: String(next) };
+    });
   }, []);
 
   const handleSubmitCount = async () => {
-    if (Object.keys(counts).length === 0) return;
+    const missing = missingCountIds(activeItems.map(item => item.id), counts);
+    if (missing.length > 0) {
+      const names = missing.slice(0, 4).map(id => activeItems.find(item => item.id === id)?.name || id);
+      const more = missing.length > names.length ? ` and ${missing.length - names.length} more` : '';
+      setCountError(`Enter a number for every item before submitting (${missing.length} still blank${names.length ? `: ${names.join(', ')}${more}` : ''}). Blank is not zero. Type 0 if the shelf is empty.`);
+      return;
+    }
+    const parsed = countsFromDraft(counts);
+    if (!parsed) {
+      setCountError('One of the counts is not a number. Fix it before submitting.');
+      return;
+    }
     setSubmitting(true);
     try {
       const count: InventoryCount = {
@@ -111,10 +128,11 @@ const InventoryView: React.FC<InventoryViewProps> = ({
         submittedBy: currentUser.id,
         submittedByName: currentUser.name,
         submittedAt: new Date().toISOString(),
-        counts: { ...counts }
+        counts: parsed,
       };
       await onSubmitCount(count);
       setSubmitted(true);
+      setCountError(null);
       setTimeout(() => setSubmitted(false), 3000);
     } finally {
       setSubmitting(false);
@@ -127,7 +145,13 @@ const InventoryView: React.FC<InventoryViewProps> = ({
     return activeItems.map(item => {
       const currentCount = latestCounts[item.id] ?? null;
       const par = item.par ?? 0;
-      const orderQty = currentCount !== null ? Math.max(0, par - currentCount) : null;
+      const orderQty = orderToPar({
+        par,
+        onHand: currentCount,
+        reorderPoint: item.reorderPoint,
+        packSize: item.packSize,
+        catalogStatus: item.catalogStatus,
+      });
       return { item, currentCount, par, orderQty };
     }).sort((a, b) => {
       // Below par items first
@@ -153,26 +177,13 @@ const InventoryView: React.FC<InventoryViewProps> = ({
     return map;
   }, [orderReport, showBelowParOnly]);
 
-  // Vendor summary cards
-  const vendorSummary = useMemo(() => {
-    const summary: { vendor: string; itemsToOrder: number; totalItems: number }[] = [];
-    const vendorMap: Record<string, { toOrder: number; total: number }> = {};
-    for (const entry of orderReport) {
-      const v = entry.item.vendor;
-      if (!vendorMap[v]) vendorMap[v] = { toOrder: 0, total: 0 };
-      vendorMap[v].total++;
-      if (entry.orderQty !== null && entry.orderQty > 0) vendorMap[v].toOrder++;
-    }
-    for (const [vendor, data] of Object.entries(vendorMap)) {
-      if (data.toOrder > 0) {
-        summary.push({ vendor, itemsToOrder: data.toOrder, totalItems: data.total });
-      }
-    }
-    return summary.sort((a, b) => b.itemsToOrder - a.itemsToOrder);
-  }, [orderReport]);
-
   const handleSaveItem = async (item: InventoryItem) => {
-    const updated = inventoryItems.map(i => i.id === item.id ? item : i);
+    const saved: InventoryItem = {
+      ...item,
+      vendor: canonicalVendor(item.vendor, item.id),
+      locationGroup: locationGroupFor(item),
+    };
+    const updated = inventoryItems.map(i => i.id === saved.id ? saved : i);
     await onUpdateItems(updated);
     setEditingItem(null);
   };
@@ -186,8 +197,12 @@ const InventoryView: React.FC<InventoryViewProps> = ({
       brand: newItem.brand || undefined,
       category: newItem.category!,
       storageLocation: newItem.storageLocation || 'Dry Storage',
-      vendor: newItem.vendor!,
+      locationGroup: locationGroupFor({ storageLocation: newItem.storageLocation || 'Dry Storage' }),
+      vendor: canonicalVendor(newItem.vendor!, undefined),
       par: newItem.par ?? 0,
+      reorderPoint: newItem.reorderPoint,
+      packSize: newItem.packSize,
+      unitCost: isAdmin ? newItem.unitCost : undefined,
       unit: newItem.unit || undefined,
       active: true,
       sortOrder: inventoryItems.length,
@@ -211,8 +226,12 @@ const InventoryView: React.FC<InventoryViewProps> = ({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const currentStoreName = stores.find(s => s.id === currentStoreId)?.name || currentStoreId;
-  const countedCount = Object.keys(counts).length;
+  const countedCount = activeItems.filter(item => parseExplicitCount(counts[item.id]) !== null).length;
   const totalItems = activeItems.length;
+  const orderRollup = useMemo(
+    () => vendorOrderRollup(orderReport.map(entry => ({ vendor: entry.item.vendor, orderQty: entry.orderQty }))),
+    [orderReport],
+  );
 
   // ─── STAFF COUNT VIEW ───
 
@@ -236,12 +255,17 @@ const InventoryView: React.FC<InventoryViewProps> = ({
         </div>
       </div>
 
+      <div className="bg-amber-50 border border-amber-100 rounded-xl p-3 flex items-start gap-2">
+        <AlertTriangle size={14} className="text-amber-600 shrink-0 mt-0.5" />
+        <p className="text-xs text-amber-800 font-medium">{countDueLabel()}</p>
+      </div>
+
       {/* Last count reference */}
       {latestCount && (
         <div className="bg-blue-50 border border-blue-100 rounded-xl p-3 flex items-center gap-2">
           <BarChart3 size={14} className="text-blue-500" />
           <p className="text-xs text-blue-700 font-medium">
-            Last count: {new Date(latestCount.date).toLocaleDateString()} by {latestCount.submittedByName}
+            Last count: {new Date(latestCount.date + 'T12:00:00').toLocaleDateString()} by {latestCount.submittedByName}
           </p>
         </div>
       )}
@@ -258,27 +282,27 @@ const InventoryView: React.FC<InventoryViewProps> = ({
         />
       </div>
 
-      {/* Category sections */}
-      {categoryOrder.map(category => {
-        const items = itemsByCategory[category];
-        if (!items || items.length === 0) return null;
+      {/* Walk order */}
+      {WALK_GROUPS.map(group => {
+        const items = itemsByLocation[group] || [];
+        if (items.length === 0) return null;
 
         const filtered = searchQuery
-          ? items.filter(i => i.name.toLowerCase().includes(searchQuery.toLowerCase()) || i.category.toLowerCase().includes(searchQuery.toLowerCase()))
+          ? items.filter(i => i.name.toLowerCase().includes(searchQuery.toLowerCase()) || i.category.toLowerCase().includes(searchQuery.toLowerCase()) || group.toLowerCase().includes(searchQuery.toLowerCase()))
           : items;
         if (filtered.length === 0) return null;
 
-        const isExpanded = expandedSections.has(category);
-        const countedInCat = filtered.filter(i => counts[i.id] !== undefined).length;
+        const isExpanded = expandedSections.has(group);
+        const countedInCat = filtered.filter(i => parseExplicitCount(counts[i.id]) !== null).length;
 
         return (
-          <div key={category} className="bg-white rounded-xl shadow-sm border border-neutral-100 overflow-hidden">
+          <div key={group} className="bg-white rounded-xl shadow-sm border border-neutral-100 overflow-hidden">
             <button
-              onClick={() => toggleSection(category)}
+              onClick={() => toggleSection(group)}
               className="w-full flex items-center justify-between p-4 text-left active:bg-neutral-50 transition-colors"
             >
               <div className="flex-1">
-                <h3 className="font-black text-[#0F2B3C] text-sm uppercase tracking-tight">{category}</h3>
+                <h3 className="font-black text-[#0F2B3C] text-sm uppercase tracking-tight">{group}</h3>
                 <p className="text-[10px] text-neutral-400 font-bold">{filtered.length} items {countedInCat > 0 && `· ${countedInCat} counted`}</p>
               </div>
               <div className="flex items-center gap-2">
@@ -294,43 +318,49 @@ const InventoryView: React.FC<InventoryViewProps> = ({
                 {filtered.map(item => {
                   const par = item.par ?? 0;
                   const lastVal = lastCountValues[item.id];
-                  const currentVal = counts[item.id];
-                  const isCounted = currentVal !== undefined;
+                  const draft = counts[item.id] ?? '';
+                  const entered = parseExplicitCount(draft);
+                  const isCounted = entered !== null;
+                  const useUp = isUseUpStatus(item.catalogStatus);
+                  const reorderFlag = isAtOrUnderReorder({
+                    onHand: entered !== null ? entered : (lastVal ?? null),
+                    reorderPoint: item.reorderPoint,
+                    par,
+                    catalogStatus: item.catalogStatus,
+                  });
 
                   return (
-                    <div key={item.id} className={`flex items-center justify-between px-4 py-3 border-b border-neutral-50 ${isCounted ? 'bg-green-50/30' : ''}`}>
+                    <div key={item.id} className={`flex items-center justify-between px-4 py-3 border-b border-neutral-50 ${reorderFlag ? 'bg-amber-50/70' : isCounted ? 'bg-green-50/30' : ''}`}>
                       <div className="flex-1 min-w-0 mr-3">
                         <p className="text-sm font-bold text-[#0F2B3C] truncate">{item.name}</p>
-                        <div className="flex items-center gap-2 mt-0.5">
-                          {par > 0 && <span className="text-[9px] font-black text-neutral-400 uppercase">Par: {par}</span>}
-                          {lastVal !== undefined && <span className="text-[9px] font-bold text-blue-400">Last: {lastVal}</span>}
+                        <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+                          <span className="text-[9px] font-black text-neutral-400 uppercase">Par: {par}</span>
+                          <span className="text-[9px] font-bold text-blue-400">Last: {lastVal !== undefined ? lastVal : '—'}</span>
                           {item.unit && <span className="text-[9px] text-neutral-300 font-medium">{item.unit}</span>}
+                          {useUp && <span className="text-[9px] font-black uppercase text-neutral-500">Use up</span>}
+                          {reorderFlag && <span className="text-[9px] font-black uppercase text-amber-700">At reorder</span>}
                         </div>
                       </div>
                       <div className="flex items-center gap-1">
                         <button
-                          onClick={() => updateCount(item.id, (currentVal ?? lastVal ?? 0) - 1)}
+                          type="button"
+                          onClick={() => stepCount(item.id, -1)}
                           className="w-11 h-11 flex items-center justify-center rounded-xl bg-neutral-100 text-neutral-600 active:bg-neutral-200 transition-colors font-bold text-lg"
                         >
                           <Minus size={18} />
                         </button>
                         <input
-                          type="number"
-                          inputMode="numeric"
-                          value={currentVal ?? ''}
-                          placeholder={lastVal !== undefined ? String(lastVal) : '0'}
-                          onChange={e => {
-                            const val = e.target.value;
-                            if (val === '') {
-                              setCounts(prev => { const n = { ...prev }; delete n[item.id]; return n; });
-                            } else {
-                              updateCount(item.id, Math.max(0, parseInt(val) || 0));
-                            }
-                          }}
+                          type="text"
+                          inputMode="decimal"
+                          value={draft}
+                          placeholder="—"
+                          aria-label={`Count ${item.name}`}
+                          onChange={e => setCountDraft(item.id, e.target.value)}
                           className="w-14 h-11 text-center text-lg font-black text-[#0F2B3C] bg-white border-2 border-neutral-200 rounded-xl outline-none focus:border-[#0F2B3C] transition-colors"
                         />
                         <button
-                          onClick={() => updateCount(item.id, (currentVal ?? lastVal ?? 0) + 1)}
+                          type="button"
+                          onClick={() => stepCount(item.id, 1)}
                           className="w-11 h-11 flex items-center justify-center rounded-xl bg-[#0F2B3C] text-white active:bg-[#1a3d54] transition-colors font-bold text-lg"
                         >
                           <Plus size={18} />
@@ -345,15 +375,22 @@ const InventoryView: React.FC<InventoryViewProps> = ({
         );
       })}
 
+      {countError && (
+        <div className="flex items-start gap-2 p-3 rounded-xl bg-red-50 border border-red-200">
+          <AlertTriangle size={16} className="text-red-600 shrink-0 mt-0.5" />
+          <p className="text-xs font-bold text-red-800">{countError}</p>
+        </div>
+      )}
+
       {/* Submit */}
       <button
         onClick={handleSubmitCount}
-        disabled={countedCount === 0 || submitting}
+        disabled={submitting}
         className={`w-full py-5 rounded-xl font-black uppercase text-xs tracking-widest flex items-center justify-center gap-3 transition-all active:scale-[0.98] shadow-lg ${
           submitted
             ? 'bg-green-600 text-white'
-            : countedCount === 0
-              ? 'bg-neutral-100 text-neutral-400'
+            : countedCount < totalItems
+              ? 'bg-[#0F2B3C] text-white hover:bg-[#1a3d54]'
               : 'bg-[#0F2B3C] text-white hover:bg-[#1a3d54]'
         }`}
       >
@@ -362,7 +399,7 @@ const InventoryView: React.FC<InventoryViewProps> = ({
         ) : submitting ? (
           'Submitting...'
         ) : (
-          <><Send size={16} /> Submit Count ({countedCount} items)</>
+          <><Send size={16} /> Submit Count ({countedCount}/{totalItems})</>
         )}
       </button>
     </div>
@@ -373,13 +410,13 @@ const InventoryView: React.FC<InventoryViewProps> = ({
   const renderOrderReport = () => (
     <div className="space-y-4">
       {/* Vendor summary cards */}
-      {vendorSummary.length > 0 && (
+      {orderRollup.length > 0 && (
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-          {vendorSummary.map(vs => (
+          {orderRollup.map(vs => (
             <div key={vs.vendor} className="bg-white rounded-xl p-4 shadow-sm border border-neutral-100">
               <p className="text-[9px] font-black uppercase tracking-widest text-neutral-400 mb-1">{vs.vendor}</p>
-              <p className="text-2xl font-black text-red-600">{vs.itemsToOrder}</p>
-              <p className="text-[10px] text-neutral-400 font-bold">items to order</p>
+              <p className="text-2xl font-black text-red-600">{vs.units}</p>
+              <p className="text-[10px] text-neutral-400 font-bold">{vs.lines} line{vs.lines === 1 ? '' : 's'} · order to par</p>
             </div>
           ))}
         </div>
@@ -436,7 +473,9 @@ const InventoryView: React.FC<InventoryViewProps> = ({
                     </div>
                     <div className="min-w-[50px]">
                       <p className="text-[9px] font-black uppercase tracking-widest text-neutral-400">Order</p>
-                      {needsOrder ? (
+                      {isUseUpStatus(item.catalogStatus) ? (
+                        <p className="text-sm font-bold text-neutral-400">Use up</p>
+                      ) : needsOrder ? (
                         <p className="text-sm font-black text-red-600">{orderQty}</p>
                       ) : (
                         <p className="text-sm font-bold text-green-600">OK</p>
@@ -506,7 +545,7 @@ const InventoryView: React.FC<InventoryViewProps> = ({
               <label className="text-[9px] font-black uppercase tracking-widest text-neutral-400 mb-1 block">Storage Location</label>
               <select value={newItem.storageLocation || 'Dry Storage'} onChange={e => setNewItem(p => ({ ...p, storageLocation: e.target.value }))}
                 className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm outline-none focus:border-[#0F2B3C]">
-                {STORAGE_LOCATIONS.map(l => <option key={l} value={l}>{l}</option>)}
+                {WALK_GROUPS.map(group => <option key={group} value={STORAGE_FOR_GROUP[group]}>{group}</option>)}
               </select>
             </div>
             <div>
@@ -568,9 +607,9 @@ const InventoryView: React.FC<InventoryViewProps> = ({
                         </div>
                         <div>
                           <label className="text-[9px] font-black uppercase tracking-widest text-neutral-400 mb-1 block">Storage</label>
-                          <select value={editingItem.storageLocation} onChange={e => setEditingItem({ ...editingItem, storageLocation: e.target.value })}
+                          <select value={editingItem.storageLocation} onChange={e => setEditingItem({ ...editingItem, storageLocation: e.target.value, locationGroup: locationGroupFor({ storageLocation: e.target.value }) })}
                             className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm outline-none focus:border-[#0F2B3C]">
-                            {STORAGE_LOCATIONS.map(l => <option key={l} value={l}>{l}</option>)}
+                            {WALK_GROUPS.map(group => <option key={group} value={STORAGE_FOR_GROUP[group]}>{group}</option>)}
                           </select>
                         </div>
                         <div>
@@ -589,6 +628,29 @@ const InventoryView: React.FC<InventoryViewProps> = ({
                             onChange={e => setEditingItem({ ...editingItem, par: parseInt(e.target.value) || 0 })}
                             className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm outline-none focus:border-[#0F2B3C]" />
                         </div>
+                        <div>
+                          <label className="text-[9px] font-black uppercase tracking-widest text-neutral-400 mb-1 block">Reorder point</label>
+                          <input type="number" inputMode="numeric" value={editingItem.reorderPoint ?? 0}
+                            onChange={e => setEditingItem({ ...editingItem, reorderPoint: parseInt(e.target.value) || 0 })}
+                            className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm outline-none focus:border-[#0F2B3C]" />
+                        </div>
+                        <div>
+                          <label className="text-[9px] font-black uppercase tracking-widest text-neutral-400 mb-1 block">Pack size</label>
+                          <input type="number" inputMode="numeric" value={editingItem.packSize ?? 1}
+                            onChange={e => setEditingItem({ ...editingItem, packSize: Math.max(1, parseInt(e.target.value) || 1) })}
+                            className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm outline-none focus:border-[#0F2B3C]" />
+                        </div>
+                        {isAdmin && (
+                          <div>
+                            <label className="text-[9px] font-black uppercase tracking-widest text-neutral-400 mb-1 block">Unit cost ($)</label>
+                            <input type="number" inputMode="decimal" value={editingItem.unitCost ?? ''}
+                              onChange={e => {
+                                const raw = e.target.value.trim();
+                                setEditingItem({ ...editingItem, unitCost: raw === '' ? undefined : Number(raw) });
+                              }}
+                              className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm outline-none focus:border-[#0F2B3C]" placeholder="optional" />
+                          </div>
+                        )}
                       </div>
                       <div className="flex gap-3 pt-1">
                         <button onClick={() => handleSaveItem(editingItem)}
