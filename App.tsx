@@ -159,6 +159,7 @@ const App: React.FC = () => {
   const [manual, setManual] = useState<ManualSection[]>([]);
   const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [inventoryItems, setInventoryItems] = useState<InventoryItem[]>([]);
+  const [inventoryReload, setInventoryReload] = useState(0);
   const [inventoryCounts, setInventoryCounts] = useState<InventoryCount[]>([]);
 
   // Track the last time we updated a submission locally to avoid the "sync overwrite flicker"
@@ -237,6 +238,7 @@ const App: React.FC = () => {
       if (data.curriculum) setCurriculum(sortCurriculum(data.curriculum));
       if (data.manual) setManual(data.manual);
       if (data.recipes) setRecipes(data.recipes);
+      if (!background) setInventoryReload(version => version + 1);
 
       return data;
     } catch (err) {
@@ -397,7 +399,7 @@ const App: React.FC = () => {
       }
     };
     if (currentUser) loadInventory();
-  }, [currentStoreId, currentUser]);
+  }, [currentStoreId, currentUser, inventoryReload]);
 
   const effectiveUser = useMemo(() => {
     if (!currentUser) return null;
@@ -1255,6 +1257,7 @@ const App: React.FC = () => {
             existingSubmissions={storeSubmissions} 
             onUpdate={handleChecklistUpdate} 
             onResetSubmission={handleResetSubmission}
+            inventoryItems={inventoryItems}
           />
         )}
         {activeTab === 'manager' && (

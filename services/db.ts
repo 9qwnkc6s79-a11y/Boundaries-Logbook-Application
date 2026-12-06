@@ -19,6 +19,8 @@ import { HEATH_OFFBOARD_KEY, HEATH_USER_ID, needsOffboard, offboardedUser } from
 import { currentReviewPeriod, prunePerformanceReviews, upsertPerformanceReview } from '../utils/performanceReviews';
 import { appendFallAvailableFlavors } from '../utils/fallMenuRematch';
 import { correctWinterCurriculum, correctWinterInventory, correctWinterRecipes, remapWinterInventoryCounts } from '../utils/winterSyrupBrands';
+import { applyParSheet, PAR_SHEET_DEC_2026_KEY } from '../utils/parSheetDec2026';
+import { markNothingWasted as applyNothingWasted, removeWasteEntry, upsertWasteEntry, WasteLogDay, WasteLogEntry } from '../utils/wasteLog';
 import { pruneTeamPerformanceReviews, upsertTeamPerformanceReview } from '../utils/teamPerformanceReviews';
 import {
   ARCHIVE_MAX_BYTES,
@@ -101,6 +103,7 @@ const DOC_KEYS = {
   WAREHOUSE_TRANSACTIONS: 'warehouseTransactions',
   FOOD_86_EVENTS: 'food86Events',
   FOOD_CLOSING_WASTE: 'foodClosingWaste',
+  WASTE_ENTRIES: 'wasteEntries',
   PERFORMANCE_REVIEWS: 'performanceReviews',
   TEAM_PERFORMANCE_REVIEWS: 'teamPerformanceReviews',
 };
@@ -2098,6 +2101,118 @@ class CloudAPI {
     return next;
   }
 
+  // ── Nightly waste log (catalog + food). Does not touch foodClosingWaste. ──
+
+  private wasteEntriesKey(storeId: string): string {
+    return `${DOC_KEYS.WASTE_ENTRIES}-${storeId}`;
+  }
+
+  private enqueueWasteLogWrite = createKeyedSerialQueue();
+
+  async fetchWasteLog(storeId: string): Promise<WasteLogDay[]> {
+    const key = this.wasteEntriesKey(storeId);
+    let rows = await this.remoteGet<WasteLogDay[]>(key, []);
+    if (!Array.isArray(rows) || rows.length === 0) {
+      rows = await this.remoteGet<WasteLogDay[]>(key, []);
+    }
+    return Array.isArray(rows) ? rows : [];
+  }
+
+  private async loadWasteLogForWrite(storeId: string): Promise<WasteLogDay[] | null> {
+    const POPULATED_KEY = `wasteEntriesPopulated-${storeId}`;
+    let existing = await this.fetchWasteLog(storeId);
+    const marker = await this.remoteGet<{ populated: boolean }>(POPULATED_KEY, { populated: false });
+    if (existing.length === 0 && marker.populated) {
+      await new Promise(r => setTimeout(r, 500));
+      existing = await this.fetchWasteLog(storeId);
+      if (existing.length === 0) {
+        console.error('[Firestore] waste log REFUSED: empty read but marker set');
+        return null;
+      }
+    }
+    return existing;
+  }
+
+  private async commitWasteLog(storeId: string, days: WasteLogDay[]): Promise<WasteLogDay[] | null> {
+    const POPULATED_KEY = `wasteEntriesPopulated-${storeId}`;
+    const marker = await this.remoteGet<{ populated: boolean }>(POPULATED_KEY, { populated: false });
+    const next = this.pruneByBusinessDate(days);
+    const ok = await this.remoteSet(this.wasteEntriesKey(storeId), next);
+    if (!ok) return null;
+    if (next.length > 0 && !marker.populated) {
+      this.remoteSet(POPULATED_KEY, { populated: true, at: new Date().toISOString() });
+    }
+    return next;
+  }
+
+  async upsertWasteLogEntry(entry: WasteLogEntry): Promise<WasteLogDay[] | null> {
+    return this.enqueueWasteLogWrite(entry.storeId, async () => {
+      const existing = await this.loadWasteLogForWrite(entry.storeId);
+      if (!existing) return null;
+      const merged = upsertWasteEntry(existing, entry);
+      if (merged.error) {
+        console.error('[Firestore] upsertWasteLogEntry refused:', merged.error);
+        return null;
+      }
+      return this.commitWasteLog(entry.storeId, merged.days);
+    });
+  }
+
+  async removeWasteLogEntry(storeId: string, businessDate: string, entryId: string): Promise<WasteLogDay[] | null> {
+    return this.enqueueWasteLogWrite(storeId, async () => {
+      const existing = await this.loadWasteLogForWrite(storeId);
+      if (!existing) return null;
+      return this.commitWasteLog(storeId, removeWasteEntry(existing, businessDate, entryId));
+    });
+  }
+
+  async markNothingWasted(marker: { storeId: string; businessDate: string; by: string; byName?: string; at: string }): Promise<WasteLogDay[] | null> {
+    return this.enqueueWasteLogWrite(marker.storeId, async () => {
+      const existing = await this.loadWasteLogForWrite(marker.storeId);
+      if (!existing) return null;
+      const merged = applyNothingWasted(existing, marker);
+      if (merged.error) {
+        console.error('[Firestore] markNothingWasted refused:', merged.error);
+        return null;
+      }
+      return this.commitWasteLog(marker.storeId, merged.days);
+    });
+  }
+
+  /**
+   * One-time Dec 2026 par sheet. Marker only after both stores write.
+   * An empty read on a store that was already seeded does not set the marker
+   * and does not replace the catalog.
+   */
+  async ensureParSheetDec2026(): Promise<void> {
+    try {
+      const marker = await this.remoteGet<{ done: boolean }>(PAR_SHEET_DEC_2026_KEY, { done: false });
+      if (marker.done) return;
+      const stores = ['store-prosper', 'store-elm'] as const;
+      const pending: { storeId: string; items: InventoryItem[] }[] = [];
+      for (const storeId of stores) {
+        const seedMarker = await this.remoteGet<{ seeded: boolean }>(`inventorySeeded-${storeId}`, { seeded: false });
+        const existing = await this.fetchInventoryItems(storeId);
+        if (existing.length === 0) {
+          if (seedMarker.seeded) {
+            console.warn(`[Firestore] par sheet: ${storeId} read empty but inventory was seeded — refusing`);
+          }
+          return;
+        }
+        const applied = applyParSheet(existing, storeId);
+        if (applied.changed) pending.push({ storeId, items: applied.items });
+      }
+      for (const row of pending) {
+        const ok = await this.pushInventoryItems(row.storeId, row.items);
+        if (!ok) return;
+      }
+      await this.remoteSet(PAR_SHEET_DEC_2026_KEY, { done: true, at: new Date().toISOString() });
+      console.log('[Firestore] globalSync: December 2026 par sheet applied');
+    } catch (e) {
+      console.warn('[Firestore] December 2026 par sheet failed:', e);
+    }
+  }
+
   async globalSync(defaults: {
     users: User[],
     templates: ChecklistTemplate[],
@@ -2517,52 +2632,58 @@ class CloudAPI {
         console.warn('[Firestore] globalSync: Elm par bootstrap v3 failed:', e);
       }
 
-      // (Disabled — superseded by v3 bootstrap above.) Original par copy:
+      // April Little Elm copy. The Dec 2026 par sheet replaces it. Once that
+      // marker is set, do not copy Prosper pars or re-apply the old overrides
+      // (they would raise dormant items back off zero).
+      const parSheetMarker = await this.remoteGet<{ done: boolean }>(PAR_SHEET_DEC_2026_KEY, { done: false });
       try {
-        let elmItems = await this.fetchInventoryItems('store-elm');
-        if (elmItems.length > 0 && elmItems.every(i => !i.par || i.par === 0)) {
-          const prosperItems = await this.fetchInventoryItems('store-prosper');
-          if (prosperItems.length > 0) {
-            const prosperPars = new Map(prosperItems.map(i => [i.id, i.par]));
-            elmItems = elmItems.map(item => {
-              const prosperPar = prosperPars.get(item.id);
-              return prosperPar ? { ...item, par: prosperPar } : item;
-            });
-            await this.pushInventoryItems('store-elm', elmItems);
-            console.log(`[Firestore] globalSync: Copied Prosper par values to Little Elm (${prosperItems.length} items)`);
+        if (!parSheetMarker.done) {
+          let elmItems = await this.fetchInventoryItems('store-elm');
+          if (elmItems.length > 0 && elmItems.every(i => !i.par || i.par === 0)) {
+            const prosperItems = await this.fetchInventoryItems('store-prosper');
+            if (prosperItems.length > 0) {
+              const prosperPars = new Map(prosperItems.map(i => [i.id, i.par]));
+              elmItems = elmItems.map(item => {
+                const prosperPar = prosperPars.get(item.id);
+                return prosperPar ? { ...item, par: prosperPar } : item;
+              });
+              await this.pushInventoryItems('store-elm', elmItems);
+              console.log(`[Firestore] globalSync: Copied Prosper par values to Little Elm (${prosperItems.length} items)`);
+            }
           }
-        }
 
-        // One-time Little Elm par overrides. Each only fires when the current
-        // par matches the "from" value (Prosper default or 0), so manual
-        // in-app edits are never clobbered.
-        const elmOverrides = [
-          { id: 'inv-seasonal-coconut-shavings', from: 0, to: 1 },
-          { id: 'inv-coffee-southern', from: 5, to: 6 },
-          { id: 'inv-dairy-whole', from: 0, to: 32 },
-          { id: 'inv-dairy-2pct', from: 0, to: 14 },
-          { id: 'inv-dairy-halfhalf', from: 0, to: 14 },
-          { id: 'inv-dairy-heavy', from: 0, to: 4 },
-          { id: 'inv-tea-matcha', from: 2, to: 3 },
-          { id: 'inv-dairy-sweetcream', from: 0, to: 4 },
-        ];
-        const overrideMap = new Map(elmOverrides.map(o => [o.id, o]));
-        let elmMutated = false;
-        const elmUpdated = elmItems.map(item => {
-          const o = overrideMap.get(item.id);
-          if (o && (item.par === o.from || (!item.par && o.from === 0))) {
-            elmMutated = true;
-            return { ...item, par: o.to };
-          }
-          return item;
-        });
-        if (elmMutated) {
-          await this.pushInventoryItems('store-elm', elmUpdated);
-          console.log('[Firestore] globalSync: Applied Little Elm par overrides');
+          // One-time Little Elm par overrides. Each only fires when the current
+          // par matches the "from" value (Prosper default or 0), so manual
+          // in-app edits are never clobbered.
+          const elmOverrides = [
+            { id: 'inv-seasonal-coconut-shavings', from: 0, to: 1 },
+            { id: 'inv-coffee-southern', from: 5, to: 6 },
+            { id: 'inv-dairy-whole', from: 0, to: 32 },
+            { id: 'inv-dairy-2pct', from: 0, to: 14 },
+            { id: 'inv-dairy-halfhalf', from: 0, to: 14 },
+            { id: 'inv-dairy-heavy', from: 0, to: 4 },
+            { id: 'inv-tea-matcha', from: 2, to: 3 },
+            { id: 'inv-dairy-sweetcream', from: 0, to: 4 },
+          ];
+          const overrideMap = new Map(elmOverrides.map(o => [o.id, o]));
+          let elmMutated = false;
+          const elmUpdated = elmItems.map(item => {
+            const o = overrideMap.get(item.id);
+            if (o && (item.par === o.from || (!item.par && o.from === 0))) {
+              elmMutated = true;
+              return { ...item, par: o.to };
+            }
+            return item;
+          });
+          if (elmMutated) {
+            await this.pushInventoryItems('store-elm', elmUpdated);
+            console.log('[Firestore] globalSync: Applied Little Elm par overrides');
+        }
         }
       } catch (e) {
         console.warn('[Firestore] globalSync: Little Elm par migration failed:', e);
       }
+      await this.ensureParSheetDec2026();
     }
 
     // Additive: leftover/waste + Toast starting-qty tasks on live checklists.

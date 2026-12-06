@@ -13,7 +13,7 @@
 
 ## The procedure (one block)
 
-**At open:** the GM (or Shift Lead) enters **starting qty in Toast inventory** for every food SKU they count (Main Street Bistro, Lisa Cordero tacos, Sysco food, pastry). Those items stay on Toast QUANTITY tracking. Do not put food into the logbook syrup / coffee catalog.
+**At open:** the GM (or Shift Lead) enters **starting qty in Toast inventory** for every food SKU they count (Main Street Bistro, Lisa Cordero tacos, pastry, and other food). Those items stay on Toast QUANTITY tracking. Do not put food into the logbook syrup / coffee catalog.
 
 **86:** when qty hits **0**, Toast marks the item sold out / 86. Last-sold time from that day’s tickets is the check. Owen sees **both** times. Do not pick one.
 

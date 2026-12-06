@@ -92,7 +92,9 @@ for (const storeId of ['store-prosper', 'store-elm'] as const) {
   assert(white?.brand === 'Hollinder' && white.name === 'White Chocolate (Hollinder)', 'do not rename live Hollinder white choc');
 
   const fairlife = items.find(i => i.id === 'inv-dairy-fairlife');
-  assert(fairlife?.name === 'FairLife' && fairlife.par === (storeId === 'store-prosper' ? 15 : 0), 'do not touch Fairlife');
+  assert(fairlife?.name === 'Ultra-filtered milk (Fairlife / Kirkland)', 'Fairlife name is the Dec 2026 ultra-filtered row');
+  assert(fairlife?.vendor === 'Costco', 'Fairlife vendor is Costco, not Instacart');
+  assert(fairlife?.par === (storeId === 'store-prosper' ? 3 : 4), 'Fairlife par comes from the Dec 2026 sheet');
 
   assert(
     !items.some(i => i.id === 'inv-syrup-greenapple' || i.id === 'inv-seasonal-green-apple' || i.id === 'inv-syrup-cinnamon' || i.id === 'inv-syrup-brownsugar'),

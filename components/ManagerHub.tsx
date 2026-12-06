@@ -10,6 +10,7 @@ import { toastAPI } from '../services/toast';
 import { db } from '../services/db';
 import { complianceStatus, findDaySubmission, isComplianceGridType, lastBusinessDays } from '../utils/complianceMatrix';
 import Food86Panel from './Food86Panel';
+import WasteLogPanel from './WasteLogPanel';
 import WasteHistoryPanel from './WasteHistoryPanel';
 import ManagerBudgetTile from './ManagerBudgetTile';
 import { detectLeaders, calculateTimelinessScore, calculateTurnTimeScore, calculateSalesScore, calculateAvgTicketScore, calculateLeaderboard, determineShiftOwnership } from '../utils/leadershipTracking';
@@ -2248,6 +2249,11 @@ const ManagerHub: React.FC<ManagerHubProps> = ({
                   user={currentUser}
                   mode="report"
                   readOnly
+                />
+                <WasteLogPanel
+                  storeId={currentStoreId}
+                  user={currentUser}
+                  mode="report"
                 />
                 <WasteHistoryPanel stores={stores} currentStoreId={currentStoreId} />
               </>

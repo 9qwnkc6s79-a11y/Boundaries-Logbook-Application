@@ -1,14 +1,16 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { ChecklistTemplate, User, ChecklistSubmission, UserRole } from '../types';
+import { ChecklistTemplate, User, ChecklistSubmission, UserRole, InventoryItem } from '../types';
 import { Camera, Check, AlertCircle, Info, Send, ChevronRight, X, Clock, User as UserIcon, MessageSquare, Save, RotateCcw, Users, RefreshCw, Trash2, CheckCircle2, ShieldCheck, AlertTriangle, Sunrise, Sunset, ClipboardList, CalendarCheck, CloudCheck, CalendarDays, Timer, Lock, Eye, Sparkles, Zap, Unlock, Loader2 } from 'lucide-react';
 import { db } from '../services/db';
 import Food86Panel from './Food86Panel';
+import WasteLogPanel from './WasteLogPanel';
 import { sortChecklistsByStoreDay } from '../utils/checklistOrder';
 import {
   ClosingWasteGate,
   closingWasteBlocksSubmit,
   formatIncompleteWasteMessage,
 } from '../utils/closingWasteComplete';
+import { nightlyWasteBlocksSubmit, NightlyWasteGate } from '../utils/wasteLog';
 import {
   computeChecklistTargetDate,
   resolveSessionTargetDate,
@@ -197,9 +199,10 @@ interface OpsViewProps {
   existingSubmissions: ChecklistSubmission[];
   onUpdate: (data: { id?: string; templateId: string; responses: any; isFinal: boolean; targetDate: string }) => void | Promise<boolean>;
   onResetSubmission?: (id: string) => void;
+  inventoryItems?: InventoryItem[];
 }
 
-const OpsView: React.FC<OpsViewProps> = ({ user, storeId, allUsers, templates, existingSubmissions, onUpdate, onResetSubmission }) => {
+const OpsView: React.FC<OpsViewProps> = ({ user, storeId, allUsers, templates, existingSubmissions, onUpdate, onResetSubmission, inventoryItems }) => {
   const activeStoreId = storeId || user.storeId;
   const [activeTemplate, setActiveTemplate] = useState<ChecklistTemplate | null>(() => {
     const saved = localStorage.getItem('boundaries_active_template_id');
@@ -214,6 +217,7 @@ const OpsView: React.FC<OpsViewProps> = ({ user, storeId, allUsers, templates, e
   const [validationError, setValidationError] = useState<string | null>(null);
   const [showReopenConfirm, setShowReopenConfirm] = useState(false);
   const [wasteGate, setWasteGate] = useState<ClosingWasteGate | null>(null);
+  const [nightlyGate, setNightlyGate] = useState<NightlyWasteGate | null>(null);
   // Close submit re-saves every leftover/waste row (Food86Panel registers this).
   const wasteFlushRef = useRef<(() => Promise<boolean>) | null>(null);
   const registerWasteFlush = useCallback((flush: (() => Promise<boolean>) | null) => {
@@ -633,6 +637,12 @@ const OpsView: React.FC<OpsViewProps> = ({ user, storeId, allUsers, templates, e
         alert(formatIncompleteWasteMessage(wasteGate.incomplete));
         return;
       }
+      if (activeTemplate?.type === 'CLOSING' && nightlyWasteBlocksSubmit(nightlyGate)) {
+        alert(nightlyGate && nightlyGate.ready
+          ? 'File the nightly waste log, or tap Nothing wasted today, before submitting close. An empty log is not a pass.'
+          : 'The nightly waste log is still loading. Wait, then file it or tap Nothing wasted today.');
+        return;
+      }
       if (activeTemplate?.type === 'CLOSING' && wasteFlushRef.current) {
         setIsSaving(true);
         let wasteSaved = false;
@@ -980,31 +990,45 @@ const OpsView: React.FC<OpsViewProps> = ({ user, storeId, allUsers, templates, e
         </div>
 
         {activeTemplate.type === 'CLOSING' && (
-          <Food86Panel
-            storeId={activeStoreId}
-            user={user}
-            mode="closing"
-            onWasteCompletenessChange={setWasteGate}
-            onWasteActivity={() => markInteraction('__leftover_waste__')}
-            onRegisterWasteFlush={registerWasteFlush}
-          />
+          <>
+            <Food86Panel
+              storeId={activeStoreId}
+              user={user}
+              mode="closing"
+              onWasteCompletenessChange={setWasteGate}
+              onWasteActivity={() => markInteraction('__leftover_waste__')}
+              onRegisterWasteFlush={registerWasteFlush}
+            />
+            <WasteLogPanel
+              storeId={activeStoreId}
+              user={user}
+              mode="closing"
+              inventoryItems={inventoryItems}
+              onGateChange={setNightlyGate}
+            />
+          </>
         )}
 
         {!isReadOnly && (
           <div className="pb-24">
-            {activeTemplate.type === 'CLOSING' && closingWasteBlocksSubmit(wasteGate) && (
+            {activeTemplate.type === 'CLOSING' && (closingWasteBlocksSubmit(wasteGate) || nightlyWasteBlocksSubmit(nightlyGate)) && (
               <div className="mb-3 flex items-start gap-2 p-3 rounded-xl bg-amber-50 border border-amber-200">
                 <AlertTriangle size={16} className="text-amber-600 shrink-0 mt-0.5" />
                 <div>
                   <p className="text-xs font-black text-amber-800 uppercase tracking-widest">
-                    {!wasteGate || !wasteGate.ready
-                      ? 'Waiting for leftover & waste list'
-                      : 'Leftover + waste required before close'}
+                    Close is waiting on waste
                   </p>
                   <p className="text-xs text-amber-800 mt-1 font-medium whitespace-pre-line">
-                    {!wasteGate || !wasteGate.ready
-                      ? 'Wait for the bakery/taco list. If it stays empty (Toast stock failed), you can finalize. If items appear, enter leftover qty and waste qty on every row (0 is OK).'
-                      : formatIncompleteWasteMessage(wasteGate.incomplete)}
+                    {closingWasteBlocksSubmit(wasteGate)
+                      ? (!wasteGate || !wasteGate.ready
+                        ? 'Wait for the bakery/taco leftover list. If it stays empty (Toast stock failed), that list will not block you. If items appear, enter leftover qty and waste qty on every row (0 is OK).'
+                        : formatIncompleteWasteMessage(wasteGate.incomplete))
+                      : ''}
+                    {nightlyWasteBlocksSubmit(nightlyGate)
+                      ? `${closingWasteBlocksSubmit(wasteGate) ? '\n' : ''}${!nightlyGate || !nightlyGate.ready
+                        ? 'The nightly waste log is still loading.'
+                        : 'File the nightly waste log, or tap Nothing wasted today. An empty log is not a pass.'}`
+                      : ''}
                   </p>
                 </div>
               </div>

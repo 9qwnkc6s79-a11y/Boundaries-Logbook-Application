@@ -104,6 +104,37 @@ export interface DayExport {
   }[];
   inventoryCounts: Record<string, unknown>[];
   food86Events: Record<string, unknown>[];
+  wasteEntries: WasteEntryExport[];
+  nothingWasted: boolean;
+  nothingWastedBy: string | null;
+  nothingWastedAt: string | null;
+}
+
+export interface CatalogExportItem {
+  id: string;
+  name: string;
+  unit: string | null;
+  par: number | null;
+  reorderPoint: number | null;
+  vendor: string | null;
+  locationGroup: string | null;
+  status: string | null;
+  unitCost: number | null;
+}
+
+export interface WasteEntryExport {
+  id: string | null;
+  itemId: string | null;
+  itemName: string | null;
+  qty: number | null;
+  unit: string | null;
+  reason: string | null;
+  note: string | null;
+  shift: string | null;
+  loggedBy: string | null;
+  loggedAt: string | null;
+  unitCost: number | null;
+  wasteCost: number | null;
 }
 
 export function firstQuery(value: QueryValue | unknown): string {
@@ -427,6 +458,58 @@ export function mergeSubmissionRows(archived: ExportSubmission[], live: ExportSu
   return Array.from(map.values());
 }
 
+function textOrNull(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() !== '' ? value : null;
+}
+
+export function catalogFromItems(items: Record<string, unknown>[]): CatalogExportItem[] {
+  return items
+    .filter(item => item && typeof item.id === 'string')
+    .map(item => ({
+      sortOrder: typeof item.sortOrder === 'number' ? item.sortOrder : 9999,
+      id: item.id as string,
+      name: typeof item.name === 'string' ? item.name : '',
+      unit: textOrNull(item.unit),
+      par: asNumber(item.par),
+      reorderPoint: asNumber(item.reorderPoint),
+      vendor: textOrNull(item.vendor),
+      locationGroup: textOrNull(item.locationGroup),
+      status: textOrNull(item.catalogStatus),
+      unitCost: asNumber(item.unitCost),
+    }))
+    .sort((a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id))
+    .map(({ sortOrder: _sort, ...item }) => item);
+}
+
+function wasteEntryExport(row: Record<string, unknown>): WasteEntryExport {
+  return {
+    id: textOrNull(row.id),
+    itemId: textOrNull(row.itemId),
+    itemName: textOrNull(row.itemName),
+    qty: asNumber(row.qty),
+    unit: textOrNull(row.unit),
+    reason: textOrNull(row.reason),
+    note: textOrNull(row.note),
+    shift: textOrNull(row.shift),
+    loggedBy: textOrNull(row.loggedByName) || textOrNull(row.loggedBy),
+    loggedAt: textOrNull(row.loggedAt),
+    unitCost: asNumber(row.unitCost),
+    wasteCost: asNumber(row.wasteCost),
+  };
+}
+
+function wasteForDate(days: Record<string, unknown>[], storeId: string, date: string): Pick<DayExport, 'wasteEntries' | 'nothingWasted' | 'nothingWastedBy' | 'nothingWastedAt'> {
+  const day = days.find(row => (row.storeId == null || row.storeId === storeId) && businessDate(row.businessDate) === date);
+  const entries = day && Array.isArray(day.entries) ? day.entries.filter(row => row && typeof row === 'object') as Record<string, unknown>[] : [];
+  const nothingWasted = !!day && day.nothingWasted === true && entries.length === 0;
+  return {
+    wasteEntries: entries.map(wasteEntryExport),
+    nothingWasted,
+    nothingWastedBy: nothingWasted ? (textOrNull(day?.nothingWastedByName) || textOrNull(day?.nothingWastedBy)) : null,
+    nothingWastedAt: nothingWasted ? textOrNull(day?.nothingWastedAt) : null,
+  };
+}
+
 export function buildLogbookDays(input: {
   dates: string[];
   storeId: string;
@@ -437,6 +520,7 @@ export function buildLogbookDays(input: {
   closingWaste: Record<string, unknown>[];
   inventoryCounts: Record<string, unknown>[];
   food86Events: Record<string, unknown>[];
+  wasteLog?: Record<string, unknown>[];
 }): { days: DayExport[] } {
   const dailyTemplates = input.templates
     .filter(t => t.storeId === input.storeId && !!t.type && DAILY_TYPES.has(t.type))
@@ -496,7 +580,9 @@ export function buildLogbookDays(input: {
       .filter(r => (r.storeId == null || r.storeId === input.storeId) && businessDate(r.businessDate) === date)
       .map(passThrough);
 
-    return { date, checklists, deposits, closingWaste, inventoryCounts, food86Events };
+    const waste = wasteForDate(input.wasteLog || [], input.storeId, date);
+
+    return { date, checklists, deposits, closingWaste, inventoryCounts, food86Events, ...waste };
   });
 
   return { days };
@@ -593,7 +679,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   try {
     const storeId = parsed.storeId;
-    const [submissionsDoc, templatesDoc, usersDoc, depositsDoc, wasteDoc, countsDoc, eventsDoc, archived] = await Promise.all([
+    const [submissionsDoc, templatesDoc, usersDoc, depositsDoc, wasteDoc, countsDoc, eventsDoc, catalogDoc, wasteLogDoc, archived] = await Promise.all([
       readDoc('submissions'),
       readDoc('templates'),
       readDoc('users'),
@@ -601,6 +687,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       readDoc(`foodClosingWaste-${storeId}`),
       readDoc(`inventoryCounts-${storeId}`),
       readDoc(`food86Events-${storeId}`),
+      readDoc(`inventoryItems-${storeId}`),
+      readDoc(`wasteEntries-${storeId}`),
       readArchivedSubmissions(parsed.dates),
     ]);
 
@@ -616,8 +704,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       closingWaste: asArray<Record<string, unknown>>(wasteDoc.data),
       inventoryCounts: asArray<Record<string, unknown>>(countsDoc.data),
       food86Events: asArray<Record<string, unknown>>(eventsDoc.data),
+      wasteLog: asArray<Record<string, unknown>>(wasteLogDoc.data),
     });
-    return res.status(200).json(body);
+    const catalog = catalogFromItems(asArray<Record<string, unknown>>(catalogDoc.data));
+    return res.status(200).json({ catalog, ...body });
   } catch (error) {
     console.error('[logbook-export] read failed', error instanceof Error ? error.message : 'unknown');
     return res.status(500).json({ error: 'Failed to read logbook data' });
