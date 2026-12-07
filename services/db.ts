@@ -15,7 +15,7 @@ import {
 } from '../utils/prosperPhotoRestore';
 import { applyMigratedUrls, entryHasInlineData, extFromDataUrl, FSDOC_MAX_CHARS, FSDOC_PREFIX, fsDocIdFromRef, isDataUrl, isFsDocRef, progressFileDocId, PROGRESS_INLINE_MIGRATION_KEY, safeSegment } from '../utils/progressUploads';
 import { mergeRestoredSubmissions, SUBMISSIONS_MAX_BYTES, SUBMISSIONS_RESTORE_COUNT, SUBMISSIONS_RESTORE_KEY, SUBMISSIONS_RESTORE_URL } from '../utils/submissionsRestore';
-import { HEATH_OFFBOARD_KEY, HEATH_USER_ID, needsOffboard, offboardedUser } from '../utils/userOffboard';
+import { findUserForOffboard, needsOffboard, OFFBOARD_TARGETS, offboardedUser } from '../utils/userOffboard';
 import { currentReviewPeriod, prunePerformanceReviews, upsertPerformanceReview } from '../utils/performanceReviews';
 import { appendFallAvailableFlavors } from '../utils/fallMenuRematch';
 import { correctWinterCurriculum, correctWinterInventory, correctWinterRecipes, remapWinterInventoryCounts } from '../utils/winterSyrupBrands';
@@ -1083,28 +1083,37 @@ class CloudAPI {
   }
 
   /**
-   * One-time, marker-guarded offboard of Heath Marcom through syncUser (the
-   * same guarded read-modify-write Manager Hub uses). Marker only after save.
+   * One-time, marker-guarded offboard through syncUser (the same guarded
+   * read-modify-write Manager Hub uses). Each target has its own marker,
+   * written only after that user's save sticks. Heath's marker key is
+   * unchanged. An empty users read does not set markers. Submissions,
+   * reviews, and progress are not read or written.
    */
-  async ensureHeathOffboarded(): Promise<void> {
+  async ensureOffboardedUsers(): Promise<void> {
     try {
-      const marker = await this.remoteGet<{ done: boolean }>(HEATH_OFFBOARD_KEY, { done: false });
-      if (marker.done) return;
       const arrayUsers = await this.remoteGet(DOC_KEYS.USERS, [] as User[]);
       const users = mergeUserRecords(arrayUsers, this.currentUserDocs());
       if (users.length === 0) return; // transient empty read — try next load
-      const heath = users.find(u => u.id === HEATH_USER_ID);
-      const at = new Date().toISOString();
-      if (heath && needsOffboard(heath)) {
-        await this.syncUser(offboardedUser(heath, at));
-        const afterList = mergeUserRecords(await this.remoteGet(DOC_KEYS.USERS, [] as User[]), this.currentUserDocs());
-        const after = afterList.find(u => u.id === HEATH_USER_ID);
-        if (!after || after.active !== false || after.role === 'ADMIN' || !after.offboarded) return;
+      for (const target of OFFBOARD_TARGETS) {
+        try {
+          const marker = await this.remoteGet<{ done: boolean }>(target.key, { done: false });
+          if (marker.done) continue;
+          const person = findUserForOffboard(users, target);
+          const at = new Date().toISOString();
+          if (person && needsOffboard(person)) {
+            await this.syncUser(offboardedUser(person, at));
+            const afterList = mergeUserRecords(await this.remoteGet(DOC_KEYS.USERS, [] as User[]), this.currentUserDocs());
+            const after = afterList.find(u => u.id === person.id);
+            if (!after || after.active !== false || after.role === 'ADMIN' || !after.offboarded || !after.offboardedAt) continue;
+          }
+          await this.remoteSet(target.key, { done: true, at, found: !!person });
+          console.log(`[Firestore] globalSync: ${target.label} offboard marker set (found=${!!person})`);
+        } catch (e) {
+          console.warn(`[Firestore] offboard failed for ${target.label}:`, e);
+        }
       }
-      await this.remoteSet(HEATH_OFFBOARD_KEY, { done: true, at, found: !!heath });
-      console.log('[Firestore] globalSync: Heath Marcom offboarded (inactive, not ADMIN)');
     } catch (e) {
-      console.warn('[Firestore] Heath offboard failed:', e);
+      console.warn('[Firestore] user offboard failed:', e);
     }
   }
 
@@ -2694,7 +2703,7 @@ class CloudAPI {
       syncedTemplates = await this.ensureProsperPhotosRestored(syncedTemplates);
       void this.migrateInlineProgressFiles();
       void this.restoreOct6to12Submissions();
-      void this.ensureHeathOffboarded();
+      void this.ensureOffboardedUsers();
       const patched = applyFoodCloseTemplatePatch(syncedTemplates);
       syncedTemplates = patched.next;
       if (patched.mutated) {
