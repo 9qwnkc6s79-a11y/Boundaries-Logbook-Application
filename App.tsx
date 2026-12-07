@@ -1258,6 +1258,7 @@ const App: React.FC = () => {
             onUpdate={handleChecklistUpdate} 
             onResetSubmission={handleResetSubmission}
             inventoryItems={inventoryItems}
+            inventoryCountDates={inventoryCounts.filter(count => count.storeId === currentStoreId).map(count => count.date)}
           />
         )}
         {activeTab === 'manager' && (
