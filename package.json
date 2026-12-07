@@ -30,6 +30,7 @@
     "verify:waste-queue": "npx --yes tsx scripts/verify-waste-queue.ts",
     "verify:waste-history": "npx --yes tsx scripts/verify-waste-history.ts",
     "verify:par-sheet": "npx --yes tsx scripts/verify-par-sheet-dec2026.ts",
+    "verify:inventory-catalog": "npx --yes tsx scripts/verify-inventory-catalog.ts",
     "verify:weekly-count": "npx --yes tsx scripts/verify-weekly-count.ts",
     "verify:waste-log": "npx --yes tsx scripts/verify-waste-log.ts",
     "verify:menu-lookup-cache": "npx --yes tsx scripts/verify-menu-lookup-cache.ts",

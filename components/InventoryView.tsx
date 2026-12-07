@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import WarehouseView from './WarehouseView';
 import { isUseUpStatus, locationGroupFor, STORAGE_FOR_GROUP, canonicalVendor, WALK_GROUPS } from '../utils/parSheetDec2026';
+import { countHistoryLabel, countSectionsFor, parCategoryGroups } from '../utils/inventoryCatalog';
 import { chicagoYmd, countDueLabel, countsFromDraft, formatBusinessDate, missingCountIds, parseExplicitCount } from '../utils/inventoryCountDraft';
 import { isAtOrUnderReorder, orderToPar, vendorOrderRollup } from '../utils/orderToPar';
 
@@ -30,7 +31,7 @@ const InventoryView: React.FC<InventoryViewProps> = ({
   const [countDate, setCountDate] = useState(() => chicagoYmd());
   const [counts, setCounts] = useState<Record<string, string>>({});
   const [countError, setCountError] = useState<string | null>(null);
-  const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set(WALK_GROUPS));
+  const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -57,19 +58,8 @@ const InventoryView: React.FC<InventoryViewProps> = ({
   // Pre-populate counts from latest count as reference
   const lastCountValues = useMemo(() => latestCount?.counts || {}, [latestCount]);
 
-  const itemsByLocation = useMemo(() => {
-    const map: Record<string, InventoryItem[]> = {};
-    for (const group of WALK_GROUPS) map[group] = [];
-    for (const item of activeItems) {
-      const group = locationGroupFor(item);
-      if (!map[group]) map[group] = [];
-      map[group].push(item);
-    }
-    for (const group of Object.keys(map)) {
-      map[group].sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999));
-    }
-    return map;
-  }, [activeItems]);
+  const countSections = useMemo(() => countSectionsFor(activeItems), [activeItems]);
+  const parGroups = useMemo(() => parCategoryGroups(activeItems), [activeItems]);
 
   // Vendors list
   const vendors = useMemo(() => {
@@ -84,7 +74,7 @@ const InventoryView: React.FC<InventoryViewProps> = ({
   }, [activeItems]);
 
   const toggleSection = (key: string) => {
-    setExpandedSections(prev => {
+    setCollapsedSections(prev => {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key);
       else next.add(key);
@@ -282,27 +272,27 @@ const InventoryView: React.FC<InventoryViewProps> = ({
         />
       </div>
 
-      {/* Walk order */}
-      {WALK_GROUPS.map(group => {
-        const items = itemsByLocation[group] || [];
+      {/* Product categories. Mainline syrups, then seasonal syrups. */}
+      {countSections.map(section => {
+        const items = section.items;
         if (items.length === 0) return null;
 
         const filtered = searchQuery
-          ? items.filter(i => i.name.toLowerCase().includes(searchQuery.toLowerCase()) || i.category.toLowerCase().includes(searchQuery.toLowerCase()) || group.toLowerCase().includes(searchQuery.toLowerCase()))
+          ? items.filter(i => i.name.toLowerCase().includes(searchQuery.toLowerCase()) || i.category.toLowerCase().includes(searchQuery.toLowerCase()) || section.title.toLowerCase().includes(searchQuery.toLowerCase()))
           : items;
         if (filtered.length === 0) return null;
 
-        const isExpanded = expandedSections.has(group);
+        const isExpanded = !collapsedSections.has(section.key);
         const countedInCat = filtered.filter(i => parseExplicitCount(counts[i.id]) !== null).length;
 
         return (
-          <div key={group} className="bg-white rounded-xl shadow-sm border border-neutral-100 overflow-hidden">
+          <div key={section.key} className="bg-white rounded-xl shadow-sm border border-neutral-100 overflow-hidden">
             <button
-              onClick={() => toggleSection(group)}
+              onClick={() => toggleSection(section.key)}
               className="w-full flex items-center justify-between p-4 text-left active:bg-neutral-50 transition-colors"
             >
               <div className="flex-1">
-                <h3 className="font-black text-[#0F2B3C] text-sm uppercase tracking-tight">{group}</h3>
+                <h3 className="font-black text-[#0F2B3C] text-sm uppercase tracking-tight">{section.title}</h3>
                 <p className="text-[10px] text-neutral-400 font-bold">{filtered.length} items {countedInCat > 0 && `· ${countedInCat} counted`}</p>
               </div>
               <div className="flex items-center gap-2">
@@ -337,6 +327,9 @@ const InventoryView: React.FC<InventoryViewProps> = ({
                           <span className="text-[9px] font-black text-neutral-400 uppercase">Par: {par}</span>
                           <span className="text-[9px] font-bold text-blue-400">Last: {lastVal !== undefined ? lastVal : '—'}</span>
                           {item.unit && <span className="text-[9px] text-neutral-300 font-medium">{item.unit}</span>}
+                          {item.packSize != null && item.packSize > 1 && (
+                            <span className="text-[9px] font-bold text-neutral-500">Case of {item.packSize}</span>
+                          )}
                           {useUp && <span className="text-[9px] font-black uppercase text-neutral-500">Use up</span>}
                           {reorderFlag && <span className="text-[9px] font-black uppercase text-amber-700">At reorder</span>}
                         </div>
@@ -543,7 +536,7 @@ const InventoryView: React.FC<InventoryViewProps> = ({
             </div>
             <div>
               <label className="text-[9px] font-black uppercase tracking-widest text-neutral-400 mb-1 block">Storage Location</label>
-              <select value={newItem.storageLocation || 'Dry Storage'} onChange={e => setNewItem(p => ({ ...p, storageLocation: e.target.value }))}
+              <select value={(newItem.storageLocation === 'Freezer' ? 'Walk-In Cooler' : newItem.storageLocation) || 'Dry Storage'} onChange={e => setNewItem(p => ({ ...p, storageLocation: e.target.value }))}
                 className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm outline-none focus:border-[#0F2B3C]">
                 {WALK_GROUPS.map(group => <option key={group} value={STORAGE_FOR_GROUP[group]}>{group}</option>)}
               </select>
@@ -573,16 +566,20 @@ const InventoryView: React.FC<InventoryViewProps> = ({
       )}
 
       {/* Existing items by category */}
-      {categories.map(category => {
-        const items = activeItems.filter(i => i.category === category);
-        if (items.length === 0) return null;
-        return (
-          <div key={category} className="bg-white rounded-xl shadow-sm border border-neutral-100 overflow-hidden">
+      {parGroups.map(group => (
+          <div key={group.category} className="bg-white rounded-xl shadow-sm border border-neutral-100 overflow-hidden">
             <div className="px-4 py-3 bg-neutral-50 border-b border-neutral-100">
-              <p className="text-[10px] font-black uppercase tracking-widest text-neutral-500">{category} ({items.length})</p>
+              <p className="text-[10px] font-black uppercase tracking-widest text-neutral-500">{group.category} ({group.total})</p>
             </div>
-            <div className="divide-y divide-neutral-50">
-              {items.map(item => {
+            {group.blocks.map(block => (
+              <div key={block.key}>
+                {block.label && (
+                  <div className="px-4 py-2 bg-white border-b border-neutral-100">
+                    <p className="text-[10px] font-black uppercase tracking-widest text-[#0F2B3C]">{block.label}</p>
+                  </div>
+                )}
+                <div className="divide-y divide-neutral-50">
+              {block.items.map(item => {
                 const isEditing = editingItem?.id === item.id;
                 if (isEditing) {
                   return (
@@ -607,7 +604,7 @@ const InventoryView: React.FC<InventoryViewProps> = ({
                         </div>
                         <div>
                           <label className="text-[9px] font-black uppercase tracking-widest text-neutral-400 mb-1 block">Storage</label>
-                          <select value={editingItem.storageLocation} onChange={e => setEditingItem({ ...editingItem, storageLocation: e.target.value, locationGroup: locationGroupFor({ storageLocation: e.target.value }) })}
+                          <select value={editingItem.storageLocation === 'Freezer' ? 'Walk-In Cooler' : editingItem.storageLocation} onChange={e => setEditingItem({ ...editingItem, storageLocation: e.target.value, locationGroup: locationGroupFor({ storageLocation: e.target.value }) })}
                             className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm outline-none focus:border-[#0F2B3C]">
                             {WALK_GROUPS.map(group => <option key={group} value={STORAGE_FOR_GROUP[group]}>{group}</option>)}
                           </select>
@@ -711,10 +708,11 @@ const InventoryView: React.FC<InventoryViewProps> = ({
                   </div>
                 );
               })}
-            </div>
+                </div>
+              </div>
+            ))}
           </div>
-        );
-      })}
+      ))}
     </div>
   );
 
@@ -742,12 +740,15 @@ const InventoryView: React.FC<InventoryViewProps> = ({
             <div className="divide-y divide-neutral-50 max-h-64 overflow-y-auto">
               {Object.entries(count.counts).map(([itemId, qty]) => {
                 const item = inventoryItems.find(i => i.id === itemId);
-                if (!item) return null;
-                const par = item.par ?? 0;
+                const label = countHistoryLabel(inventoryItems, itemId);
+                const par = item?.par ?? label.par;
                 const belowPar = par > 0 && qty < par;
                 return (
                   <div key={itemId} className={`flex items-center justify-between px-4 py-2 ${belowPar ? 'bg-red-50/50' : ''}`}>
-                    <p className="text-xs font-medium text-[#0F2B3C] truncate flex-1 mr-2">{item.name}</p>
+                    <p className="text-xs font-medium text-[#0F2B3C] truncate flex-1 mr-2">
+                      {label.name}
+                      {item && item.active === false ? ' (removed)' : ''}
+                    </p>
                     <div className="flex items-center gap-3">
                       <span className={`text-xs font-black ${belowPar ? 'text-red-600' : 'text-[#0F2B3C]'}`}>{qty}</span>
                       {par > 0 && <span className="text-[10px] text-neutral-300">/ {par}</span>}

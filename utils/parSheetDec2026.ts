@@ -11,7 +11,6 @@ export const PAR_SHEET_DEC_2026_KEY = 'parSheetDec2026-v1';
 
 export const WALK_GROUPS: WalkGroup[] = [
   'Walk-in/fridge',
-  'Freezer',
   'Dry storage',
   'Back stock',
   'Bar/front',
@@ -21,7 +20,6 @@ export const WALK_GROUPS: WalkGroup[] = [
 /** Legacy storageLocation strings the rest of the app already stores. */
 export const STORAGE_FOR_GROUP: Record<WalkGroup, string> = {
   'Walk-in/fridge': 'Walk-In Cooler',
-  'Freezer': 'Freezer',
   'Dry storage': 'Dry Storage',
   'Back stock': 'Back Stock',
   'Bar/front': 'Bar/Counter',
@@ -30,7 +28,7 @@ export const STORAGE_FOR_GROUP: Record<WalkGroup, string> = {
 
 const GROUP_FOR_STORAGE: Record<string, WalkGroup> = {
   'Walk-In Cooler': 'Walk-in/fridge',
-  'Freezer': 'Freezer',
+  'Freezer': 'Walk-in/fridge',
   'Dry Storage': 'Dry storage',
   'Back Stock': 'Back stock',
   'Bar/Counter': 'Bar/front',
@@ -43,6 +41,7 @@ export function isUseUpStatus(status: string | undefined | null): boolean {
 }
 
 export function locationGroupFor(item: Pick<InventoryItem, 'locationGroup' | 'storageLocation'>): WalkGroup {
+  if (item.locationGroup === 'Freezer' || item.storageLocation === 'Freezer') return 'Walk-in/fridge';
   if (item.locationGroup && (WALK_GROUPS as string[]).includes(item.locationGroup)) {
     return item.locationGroup as WalkGroup;
   }
@@ -96,6 +95,9 @@ export function itemFromRow(row: ParSheetRow, storeId: string, prev?: InventoryI
   };
   if (brand) next.brand = brand;
   else delete next.brand;
+  if (row.syrupLine) next.syrupLine = row.syrupLine;
+  else delete next.syrupLine;
+  if (row.packSize != null && prev?.packSize == null) next.packSize = row.packSize;
   return withoutEmpty(next);
 }
 

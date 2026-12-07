@@ -26,7 +26,6 @@ const NEW_IDS = [
   'inv-kitchen-printer-paper',
   'inv-foil-for-tacos',
   'inv-pastry-gloves',
-  'inv-salsa-cups',
   'inv-salsa-lids',
   'inv-to-go-plastic-bags',
   'inv-navy-stickers',
@@ -35,8 +34,8 @@ const NEW_IDS = [
   'inv-ice-cream-machine-cleaner',
 ];
 
-assert(PAR_SHEET.length === 161, `sheet has 161 rows, got ${PAR_SHEET.length}`);
-assert(new Set(PAR_SHEET.map(row => row.id)).size === 161, 'sheet ids are unique');
+assert(PAR_SHEET.length === 152, `sheet has 152 rows, got ${PAR_SHEET.length}`);
+assert(new Set(PAR_SHEET.map(row => row.id)).size === 152, 'sheet ids are unique');
 assert(PAR_SHEET.every((row, index) => row.sortOrder === index), 'sortOrder follows CSV walk order');
 assert(!PAR_SHEET.some(row => /sysco/i.test(row.vendor) || /sysco/i.test(row.name)), 'sheet has no Sysco');
 assert(!PAR_SHEET.some(row => /custom/i.test(row.id) || /morrison/i.test(row.name)), 'custom BEK cups are not in this sheet');
@@ -48,7 +47,7 @@ for (const id of NEW_IDS) {
 for (const storeId of ['store-prosper', 'store-elm'] as const) {
   const items = SEED_INVENTORY[storeId];
   const active = items.filter(item => item.active);
-  assert(active.length === 161, `${storeId} seeds 161 active rows`);
+  assert(active.length === 152, `${storeId} seeds 152 active rows`);
   assert(items.some(item => item.id === 'inv-sparkling-lacroix' && item.active === false), 'La Croix stays inactive');
   assert(active.map(item => item.id).join() === PAR_SHEET.map(row => row.id).join(), `${storeId} keeps sheet id order`);
   for (const item of active) {

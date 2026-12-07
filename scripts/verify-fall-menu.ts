@@ -65,7 +65,7 @@ for (const storeId of ['store-prosper', 'store-elm'] as const) {
   const pumpkinSpice = items.find(i => i.id === 'inv-seasonal-pumpkin-spice');
   assert(pumpkinSpice, `${storeId} missing inv-seasonal-pumpkin-spice`);
   assert(pumpkinSpice.name === 'Pumpkin Spice (1883)', 'pumpkin spice name');
-  assert(pumpkinSpice.category === 'Seasonal Syrups', 'pumpkin spice category');
+  assert(pumpkinSpice.category === 'Syrups', 'pumpkin spice category');
   assert(pumpkinSpice.storageLocation === 'Dry Storage', 'pumpkin spice storage');
   assert(pumpkinSpice.vendor === 'TSB', 'pumpkin spice vendor');
   assert(pumpkinSpice.brand === '1883', 'pumpkin spice brand');
@@ -75,14 +75,14 @@ for (const storeId of ['store-prosper', 'store-elm'] as const) {
   const zero = items.find(i => i.id === 'inv-seasonal-pumpkin-spice-zero');
   assert(zero, `${storeId} missing inv-seasonal-pumpkin-spice-zero`);
   assert(zero.name === 'Pumpkin Spice Zero (Monin)', 'zero name');
-  assert(zero.category === 'Seasonal Syrups', 'zero category');
+  assert(zero.category === 'Syrups', 'zero category');
   assert(zero.brand === 'Monin', 'zero brand');
   assert(zero.par === 0, `${storeId} pumpkin spice zero par must be 0`);
 
   const pie = items.find(i => i.id === 'inv-sauce-pumpkin-pie');
   assert(pie, `${storeId} missing inv-sauce-pumpkin-pie`);
   assert(pie.name === 'Pumpkin Pie (Hollander)', 'pie name');
-  assert(pie.category === 'Sauces', 'pie category');
+  assert(pie.category === 'Sauces & Toppings', 'pie category');
   assert(pie.brand === 'Hollander', 'new pumpkin pie sauce uses Hollander as written');
   assert(pie.par === 0, `${storeId} pumpkin pie par must be 0`);
 
