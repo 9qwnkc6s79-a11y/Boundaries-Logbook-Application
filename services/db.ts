@@ -15,7 +15,7 @@ import {
 } from '../utils/prosperPhotoRestore';
 import { applyMigratedUrls, entryHasInlineData, extFromDataUrl, FSDOC_MAX_CHARS, FSDOC_PREFIX, fsDocIdFromRef, isDataUrl, isFsDocRef, progressFileDocId, PROGRESS_INLINE_MIGRATION_KEY, safeSegment } from '../utils/progressUploads';
 import { mergeRestoredSubmissions, SUBMISSIONS_MAX_BYTES, SUBMISSIONS_RESTORE_COUNT, SUBMISSIONS_RESTORE_KEY, SUBMISSIONS_RESTORE_URL } from '../utils/submissionsRestore';
-import { findUserForOffboard, needsOffboard, OFFBOARD_TARGETS, offboardedUser } from '../utils/userOffboard';
+import { findUserForOffboard, isRunnableOffboardTarget, needsOffboard, OFFBOARD_TARGETS, offboardedUser } from '../utils/userOffboard';
 import { currentReviewPeriod, prunePerformanceReviews, upsertPerformanceReview } from '../utils/performanceReviews';
 import { appendFallAvailableFlavors } from '../utils/fallMenuRematch';
 import { correctWinterCurriculum, correctWinterInventory, correctWinterRecipes, remapWinterInventoryCounts } from '../utils/winterSyrupBrands';
@@ -1085,9 +1085,10 @@ class CloudAPI {
   /**
    * One-time, marker-guarded offboard through syncUser (the same guarded
    * read-modify-write Manager Hub uses). Each target has its own marker,
-   * written only after that user's save sticks. Heath's marker key is
-   * unchanged. An empty users read does not set markers. Submissions,
-   * reviews, and progress are not read or written.
+   * written only after that user's save sticks. Heath's and Gabriela's
+   * marker keys are unchanged. Rafael's email-only v1 key is not runnable,
+   * so that marker is never read or written. An empty users read does not
+   * set markers. Submissions, reviews, and progress are not read or written.
    */
   async ensureOffboardedUsers(): Promise<void> {
     try {
@@ -1096,6 +1097,7 @@ class CloudAPI {
       if (users.length === 0) return; // transient empty read — try next load
       for (const target of OFFBOARD_TARGETS) {
         try {
+          if (!isRunnableOffboardTarget(target)) continue;
           const marker = await this.remoteGet<{ done: boolean }>(target.key, { done: false });
           if (marker.done) continue;
           const person = findUserForOffboard(users, target);

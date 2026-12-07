@@ -17,12 +17,27 @@ import { isProtectedOwner } from './toastRosterSync';
  * when exactly one user has that full name.
  *
  * Heath's marker key is unchanged, so a finished Heath migration is not repeated.
+ * Gabriela's marker key and name match are unchanged.
+ *
+ * Rafael Martinez v1 matched only rafael@boundariescoffee.com. His BrewShift
+ * user does not use that address, so the pass would match nobody and burn
+ * the marker. That key is retired and is not a target. v2 matches his
+ * BrewShift user id only (Toast GUID 274f9645-30ca-41b7-92ed-a0a0abbca147).
+ * Aubrey Balser (store-prosper) and Alexis/Bunni Oettel (store-elm) are
+ * archived in Toast and are also matched by BrewShift id only.
  */
 
 export const HEATH_USER_ID = 'u-1785790050563-vha7b5';
 export const HEATH_OFFBOARD_KEY = 'userOffboard-heath-marcom-v1';
-export const RAFAEL_OFFBOARD_KEY = 'userOffboard-rafael-martinez-v1';
+/** Email-only marker. Not a target, and skipped if it is ever passed in. */
+export const RETIRED_RAFAEL_OFFBOARD_KEY = 'userOffboard-rafael-martinez-v1';
+export const RAFAEL_USER_ID = 'toast-274f9645-30ca-41b7-92ed-a0a0abbca147';
+export const RAFAEL_OFFBOARD_KEY = 'userOffboard-rafael-martinez-v2';
 export const GABRIELA_OFFBOARD_KEY = 'userOffboard-gabriela-toledo-v1';
+export const AUBREY_USER_ID = 'u-1790701937759-w0korf';
+export const AUBREY_OFFBOARD_KEY = 'userOffboard-aubrey-balser-v1';
+export const ALEXIS_USER_ID = 'u-1791654861620';
+export const ALEXIS_OFFBOARD_KEY = 'userOffboard-alexis-oettel-v1';
 
 export interface OffboardMatch {
   /** BrewShift user id. Strong key. */
@@ -57,9 +72,7 @@ export const OFFBOARD_TARGETS: readonly OffboardTarget[] = [
     key: RAFAEL_OFFBOARD_KEY,
     label: 'Rafael Martinez',
     match: {
-      email: 'rafael@boundariescoffee.com',
-      // Name is recorded for readers. It is not used while email is set.
-      name: 'Rafael Martinez',
+      id: RAFAEL_USER_ID,
     },
   },
   {
@@ -69,7 +82,26 @@ export const OFFBOARD_TARGETS: readonly OffboardTarget[] = [
       name: 'Gabriela Toledo',
     },
   },
+  {
+    key: AUBREY_OFFBOARD_KEY,
+    label: 'Aubrey Balser',
+    match: {
+      id: AUBREY_USER_ID,
+    },
+  },
+  {
+    key: ALEXIS_OFFBOARD_KEY,
+    label: 'Alexis Oettel',
+    match: {
+      id: ALEXIS_USER_ID,
+    },
+  },
 ];
+
+/** v1's email match must not run, even if a caller still holds that marker key. */
+export function isRunnableOffboardTarget(target: OffboardTarget): boolean {
+  return target.key !== RETIRED_RAFAEL_OFFBOARD_KEY;
+}
 
 export function offboardedUser(user: User, at: string): User {
   return { ...user, active: false, role: UserRole.TRAINEE, offboarded: true, offboardedAt: at };
@@ -110,6 +142,7 @@ function uniqueUser(hits: User[]): User | undefined {
 }
 
 export function findUserForOffboard(users: readonly User[], target: OffboardTarget): User | undefined {
+  if (!isRunnableOffboardTarget(target)) return undefined;
   const list = Array.isArray(users) ? users : [];
   const id = (target.match.id || '').trim();
   const email = normalizeEmail(target.match.email);
@@ -143,6 +176,7 @@ export function planOffboard(
   const used = new Set<string>();
   const planned: Array<{ target: OffboardTarget; user: User }> = [];
   for (const target of targets) {
+    if (!isRunnableOffboardTarget(target)) continue;
     const user = findUserForOffboard(users, target);
     if (!user || used.has(user.id) || !needsOffboard(user)) continue;
     used.add(user.id);
