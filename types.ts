@@ -571,7 +571,7 @@ export interface InventoryItem {
   brand?: string;
   category: string;
   storageLocation: string;
-  /** Walk group for the Sunday count: Walk-in/fridge, Freezer, Dry storage, Back stock, Bar/front, Cleaning. */
+  /** Where it sits for the Saturday count walk: Walk-in/fridge, Freezer, Dry storage, Back stock, Bar/front, Cleaning. */
   locationGroup?: string;
   vendor: string;
   par: number;
