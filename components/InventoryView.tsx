@@ -8,7 +8,7 @@ import {
 import WarehouseView from './WarehouseView';
 import { isUseUpStatus, locationGroupFor, STORAGE_FOR_GROUP, canonicalVendor, WALK_GROUPS } from '../utils/parSheetDec2026';
 import { countHistoryLabel, countSectionsFor, parCategoryGroups } from '../utils/inventoryCatalog';
-import { countDueLabel, countsFromDraft, missingCountIds, parseExplicitCount } from '../utils/inventoryCountDraft';
+import { chicagoYmd, countDueLabel, countsFromDraft, formatBusinessDate, missingCountIds, parseExplicitCount } from '../utils/inventoryCountDraft';
 import { isAtOrUnderReorder, orderToPar, vendorOrderRollup } from '../utils/orderToPar';
 
 interface InventoryViewProps {
@@ -28,7 +28,7 @@ const InventoryView: React.FC<InventoryViewProps> = ({
   const isManager = currentUser.role === UserRole.MANAGER || currentUser.role === UserRole.ADMIN;
   const isAdmin = currentUser.role === UserRole.ADMIN;
   const [managerTab, setManagerTab] = useState<'count' | 'orders' | 'pars' | 'history' | 'warehouse'>('count');
-  const [countDate, setCountDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [countDate, setCountDate] = useState(() => chicagoYmd());
   const [counts, setCounts] = useState<Record<string, string>>({});
   const [countError, setCountError] = useState<string | null>(null);
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
@@ -247,7 +247,7 @@ const InventoryView: React.FC<InventoryViewProps> = ({
 
       <div className="bg-amber-50 border border-amber-100 rounded-xl p-3 flex items-start gap-2">
         <AlertTriangle size={14} className="text-amber-600 shrink-0 mt-0.5" />
-        <p className="text-xs text-amber-800 font-medium">{countDueLabel()}</p>
+        <p className="text-xs text-amber-800 font-medium">{countDueLabel(chicagoYmd(), storeCounts.map(count => count.date))}</p>
       </div>
 
       {/* Last count reference */}
@@ -255,7 +255,7 @@ const InventoryView: React.FC<InventoryViewProps> = ({
         <div className="bg-blue-50 border border-blue-100 rounded-xl p-3 flex items-center gap-2">
           <BarChart3 size={14} className="text-blue-500" />
           <p className="text-xs text-blue-700 font-medium">
-            Last count: {new Date(latestCount.date + 'T12:00:00').toLocaleDateString()} by {latestCount.submittedByName}
+            Last count: {formatBusinessDate(latestCount.date)} by {latestCount.submittedByName}
           </p>
         </div>
       )}
@@ -420,7 +420,7 @@ const InventoryView: React.FC<InventoryViewProps> = ({
         <div className="bg-white rounded-xl p-4 shadow-sm border border-neutral-100 flex items-center justify-between">
           <div>
             <p className="text-[9px] font-black uppercase tracking-widest text-neutral-400 mb-0.5">Based on count from</p>
-            <p className="text-sm font-bold text-[#0F2B3C]">{new Date(latestCount.date).toLocaleDateString()} by {latestCount.submittedByName}</p>
+            <p className="text-sm font-bold text-[#0F2B3C]">{formatBusinessDate(latestCount.date)} by {latestCount.submittedByName}</p>
           </div>
           <BarChart3 size={20} className="text-neutral-300" />
         </div>
@@ -730,7 +730,7 @@ const InventoryView: React.FC<InventoryViewProps> = ({
           <div key={count.id} className="bg-white rounded-xl shadow-sm border border-neutral-100 overflow-hidden">
             <div className="px-4 py-3 bg-neutral-50 border-b border-neutral-100 flex items-center justify-between">
               <div>
-                <p className="text-sm font-black text-[#0F2B3C]">{new Date(count.date).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</p>
+                <p className="text-sm font-black text-[#0F2B3C]">{formatBusinessDate(count.date)}</p>
                 <p className="text-[10px] text-neutral-400 font-bold">By {count.submittedByName} at {new Date(count.submittedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
               </div>
               <span className="text-[10px] font-black text-neutral-400 uppercase tracking-widest">

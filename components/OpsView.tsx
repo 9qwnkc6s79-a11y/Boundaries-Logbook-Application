@@ -11,6 +11,7 @@ import {
   formatIncompleteWasteMessage,
 } from '../utils/closingWasteComplete';
 import { nightlyWasteBlocksSubmit, NightlyWasteGate } from '../utils/wasteLog';
+import { chicagoYmd, countDueLabel, weeklyCountState } from '../utils/inventoryCountDraft';
 import {
   computeChecklistTargetDate,
   resolveSessionTargetDate,
@@ -200,9 +201,11 @@ interface OpsViewProps {
   onUpdate: (data: { id?: string; templateId: string; responses: any; isFinal: boolean; targetDate: string }) => void | Promise<boolean>;
   onResetSubmission?: (id: string) => void;
   inventoryItems?: InventoryItem[];
+  /** Business dates (America/Chicago) of inventory counts already filed for this store. */
+  inventoryCountDates?: string[];
 }
 
-const OpsView: React.FC<OpsViewProps> = ({ user, storeId, allUsers, templates, existingSubmissions, onUpdate, onResetSubmission, inventoryItems }) => {
+const OpsView: React.FC<OpsViewProps> = ({ user, storeId, allUsers, templates, existingSubmissions, onUpdate, onResetSubmission, inventoryItems, inventoryCountDates }) => {
   const activeStoreId = storeId || user.storeId;
   const [activeTemplate, setActiveTemplate] = useState<ChecklistTemplate | null>(() => {
     const saved = localStorage.getItem('boundaries_active_template_id');
@@ -225,6 +228,10 @@ const OpsView: React.FC<OpsViewProps> = ({ user, storeId, allUsers, templates, e
   }, []);
   const [isSaving, setIsSaving] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const weeklyCount = useMemo(
+    () => weeklyCountState(chicagoYmd(), inventoryCountDates || []),
+    [inventoryCountDates],
+  );
   
   const interactionLock = useRef<Record<string, number>>({});
   const lastSyncedSubmissionRef = useRef<string | null>(null);
@@ -988,6 +995,20 @@ const OpsView: React.FC<OpsViewProps> = ({ user, storeId, allUsers, templates, e
             );
           })}
         </div>
+
+        {activeTemplate.type === 'CLOSING' && (weeklyCount.kind === 'due' || weeklyCount.kind === 'overdue') && (
+          <div className={`rounded-xl border p-3 flex items-start gap-2 ${weeklyCount.kind === 'overdue' ? 'bg-red-50 border-red-200' : 'bg-amber-50 border-amber-200'}`}>
+            <AlertTriangle size={16} className={`shrink-0 mt-0.5 ${weeklyCount.kind === 'overdue' ? 'text-red-600' : 'text-amber-600'}`} />
+            <div>
+              <p className={`text-xs font-black uppercase tracking-widest ${weeklyCount.kind === 'overdue' ? 'text-red-800' : 'text-amber-800'}`}>
+                Weekly inventory count
+              </p>
+              <p className={`text-xs font-medium mt-1 ${weeklyCount.kind === 'overdue' ? 'text-red-800' : 'text-amber-800'}`}>
+                {countDueLabel(chicagoYmd(), inventoryCountDates || [])} Close is not blocked on this count.
+              </p>
+            </div>
+          </div>
+        )}
 
         {activeTemplate.type === 'CLOSING' && (
           <>

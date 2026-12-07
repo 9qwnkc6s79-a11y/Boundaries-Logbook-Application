@@ -1,15 +1,20 @@
 /**
- * Sunday count: blank is not zero, order-to-par rounds to the pack.
+ * Saturday count: blank is not zero, order-to-par rounds to the pack.
+ * The variance week is Saturday close to Saturday close. Sales week stays Monday–Sunday.
  * Run: npx --yes tsx scripts/verify-weekly-count.ts
  */
+import { readFileSync } from 'node:fs';
 import { SEED_INVENTORY } from '../data/inventoryItems.ts';
 import {
+  chicagoYmd,
   countDueLabel,
+  countVarianceWeek,
   countsFromDraft,
-  FIRST_SUNDAY_COUNT,
-  isSundayYmd,
+  FIRST_WEEKLY_COUNT,
+  isSaturdayYmd,
   missingCountIds,
   parseExplicitCount,
+  weeklyCountState,
 } from '../utils/inventoryCountDraft.ts';
 import { isAtOrUnderReorder, orderToPar, vendorOrderRollup } from '../utils/orderToPar.ts';
 
@@ -33,11 +38,27 @@ const parsed = countsFromDraft({ a: '0', b: '', c: '2' });
 assert(parsed && parsed.a === 0 && parsed.c === 2 && !('b' in parsed), 'draft omits blanks and keeps zeros');
 assert(countsFromDraft({ a: 'nope' }) === null, 'junk draft does not become zero');
 
-assert(FIRST_SUNDAY_COUNT === '2026-12-13', 'first count is Dec 13 2026');
-assert(isSundayYmd('2026-12-13') && !isSundayYmd('2026-12-14'), 'Dec 13 2026 is a Sunday');
-assert(countDueLabel('2026-12-06').includes('Dec 13'), 'before the first count the banner names Dec 13');
-assert(countDueLabel('2026-12-13').toLowerCase().includes('sunday'), 'Sunday banner says the count is due');
-assert(!countDueLabel('2026-12-06').includes('blank is zero') && countDueLabel('2026-12-13').includes('not zero'), 'banner says blank is not zero');
+assert(FIRST_WEEKLY_COUNT === '2026-12-12', 'first count is Sat Dec 12 2026');
+assert(isSaturdayYmd('2026-12-12') && !isSaturdayYmd('2026-12-13'), 'Dec 12 2026 is a Saturday and Dec 13 is not');
+assert(countDueLabel('2026-12-11').includes('Dec 12') && countDueLabel('2026-12-11').toLowerCase().includes('saturday'), 'before the first count the banner names Saturday Dec 12');
+assert(!countDueLabel('2026-12-11').toLowerCase().includes('sunday'), 'the banner does not say Sunday');
+assert(countDueLabel('2026-12-12').toLowerCase().includes('saturday') && countDueLabel('2026-12-12').includes('due at close'), 'Saturday banner says the count is due');
+assert(countDueLabel('2026-12-12').includes('Dec 12') && countDueLabel('2026-12-12').includes('Dec 19'), 'the first count opens the week of Dec 12–19');
+assert(countDueLabel('2026-12-12').includes('not zero'), 'banner says blank is not zero');
+assert(weeklyCountState('2026-12-16', []).kind === 'overdue' && weeklyCountState('2026-12-16', []).due === '2026-12-12', 'Wednesday after a missed Saturday is overdue for that Saturday');
+assert(weeklyCountState('2026-12-16', ['2026-12-12']).kind === 'scheduled' && weeklyCountState('2026-12-16', ['2026-12-12']).due === '2026-12-19', 'a filed Saturday is not overdue on Wednesday');
+assert(weeklyCountState('2026-12-16', ['2026-12-13']).kind === 'overdue', 'a Sunday count does not satisfy the Saturday due date');
+const firstWeek = countVarianceWeek('2026-12-12');
+const closingWeek = countVarianceWeek('2026-12-19');
+const midWeek = countVarianceWeek('2026-12-16');
+assert(firstWeek?.start === '2026-12-12' && firstWeek.end === '2026-12-19', 'Dec 12 opens Dec 12–19');
+assert(closingWeek?.start === '2026-12-12' && closingWeek.end === '2026-12-19', 'Dec 19 closes Dec 12–19');
+assert(midWeek?.start === '2026-12-12' && midWeek.end === '2026-12-19', 'Wednesday sits inside Dec 12–19');
+assert(countVarianceWeek('2026-12-11') === null, 'no variance week before the first Saturday');
+assert(countVarianceWeek('2026-12-20')?.start === '2026-12-19' && countVarianceWeek('2026-12-20')?.end === '2026-12-26', 'the next week opens at the Dec 19 close');
+assert(chicagoYmd(new Date('2026-12-13T04:30:00Z')) === '2026-12-12', 'early UTC Sunday is still Saturday in Chicago');
+const salesWeek = readFileSync(new URL('../components/WeeklyReport.tsx', import.meta.url), 'utf8');
+assert(salesWeek.includes('Monday through Sunday'), 'the sales report week stays Monday through Sunday');
 
 assert(orderToPar({ par: 6, onHand: 4, reorderPoint: 2, packSize: 1 }) === 2, 'par minus on hand');
 assert(orderToPar({ par: 6, onHand: 5.4, reorderPoint: 2, packSize: 1 }) === 1, 'rounds to the pack');
