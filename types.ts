@@ -571,8 +571,10 @@ export interface InventoryItem {
   brand?: string;
   category: string;
   storageLocation: string;
-  /** Walk group for the Sunday count: Walk-in/fridge, Freezer, Dry storage, Back stock, Bar/front, Cleaning. */
+  /** Where it sits: Walk-in/fridge, Dry storage, Back stock, Bar/front, Cleaning. Not a count section. */
   locationGroup?: string;
+  /** Syrups only. Mainline prints before seasonal/occasional inside the Syrups category. */
+  syrupLine?: 'mainline' | 'seasonal';
   vendor: string;
   par: number;
   /** On hand at or under this flags a reorder. Fall / dormant rows store 0. */

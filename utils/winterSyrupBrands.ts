@@ -46,7 +46,7 @@ const SF_DARK_CHOCOLATE_LABEL: Partial<InventoryItem> = {
   name: 'Sugar-Free Dark Chocolate (1883)',
   brand: '1883',
   vendor: 'TSB',
-  category: 'Seasonal Syrups',
+  category: 'Syrups',
 };
 
 /** Wrong id -> survivor id. null drops the count key (no product to map it to). */

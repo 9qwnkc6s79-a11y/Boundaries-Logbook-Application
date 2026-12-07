@@ -20,6 +20,7 @@ import { currentReviewPeriod, prunePerformanceReviews, upsertPerformanceReview }
 import { appendFallAvailableFlavors } from '../utils/fallMenuRematch';
 import { correctWinterCurriculum, correctWinterInventory, correctWinterRecipes, remapWinterInventoryCounts } from '../utils/winterSyrupBrands';
 import { applyParSheet, PAR_SHEET_DEC_2026_KEY } from '../utils/parSheetDec2026';
+import { applyInventoryCatalog, INVENTORY_CATALOG_KEY } from '../utils/inventoryCatalog';
 import { markNothingWasted as applyNothingWasted, removeWasteEntry, upsertWasteEntry, WasteLogDay, WasteLogEntry } from '../utils/wasteLog';
 import { pruneTeamPerformanceReviews, upsertTeamPerformanceReview } from '../utils/teamPerformanceReviews';
 import {
@@ -2224,6 +2225,41 @@ class CloudAPI {
     }
   }
 
+  /**
+   * One-time catalog revision. Marker only after both stores write.
+   * Removes the rows Daniel dropped (kept inactive so old counts still name
+   * them), moves Freezer to the fridge, and groups the count by product.
+   * An empty read on a store that was already seeded does not set the marker.
+   */
+  async ensureInventoryCatalog(): Promise<void> {
+    try {
+      const marker = await this.remoteGet<{ done: boolean }>(INVENTORY_CATALOG_KEY, { done: false });
+      if (marker.done) return;
+      const stores = ['store-prosper', 'store-elm'] as const;
+      const pending: { storeId: string; items: InventoryItem[] }[] = [];
+      for (const storeId of stores) {
+        const seedMarker = await this.remoteGet<{ seeded: boolean }>(`inventorySeeded-${storeId}`, { seeded: false });
+        const existing = await this.fetchInventoryItems(storeId);
+        if (existing.length === 0) {
+          if (seedMarker.seeded) {
+            console.warn(`[Firestore] inventory catalog: ${storeId} read empty but inventory was seeded — refusing`);
+          }
+          return;
+        }
+        const applied = applyInventoryCatalog(existing);
+        if (applied.changed) pending.push({ storeId, items: applied.items });
+      }
+      for (const row of pending) {
+        const ok = await this.pushInventoryItems(row.storeId, row.items);
+        if (!ok) return;
+      }
+      await this.remoteSet(INVENTORY_CATALOG_KEY, { done: true, at: new Date().toISOString() });
+      console.log('[Firestore] globalSync: inventory catalog revision applied');
+    } catch (e) {
+      console.warn('[Firestore] inventory catalog revision failed:', e);
+    }
+  }
+
   async globalSync(defaults: {
     users: User[],
     templates: ChecklistTemplate[],
@@ -2491,7 +2527,7 @@ class CloudAPI {
           const newItemParOverrides: Record<string, number> = {
             'inv-syrup-cupcake': 4,
           };
-          for (const newId of ['inv-frappe-powder', 'inv-dairy-sweetcream', 'inv-syrup-macadamia', 'inv-seasonal-coconut-shavings', 'inv-syrup-cupcake', 'inv-seasonal-pumpkin-spice', 'inv-seasonal-pumpkin-spice-zero', 'inv-sauce-pumpkin-pie', 'inv-cup-carriers', 'inv-seasonal-shortbread-torani', 'inv-seasonal-gingerbread-1883', 'inv-seasonal-brown-butter-toffee', 'inv-seasonal-cranberry', 'inv-seasonal-orange-torani', 'inv-sauce-sf-dark-chocolate', 'inv-seasonal-candy-cane', 'inv-seasonal-holiday-sprinkles', 'inv-seasonal-cinnamon-sugar', 'inv-dairy-white-choc-sweetcream']) {
+          for (const newId of ['inv-dairy-sweetcream', 'inv-syrup-macadamia', 'inv-seasonal-coconut-shavings', 'inv-syrup-cupcake', 'inv-seasonal-pumpkin-spice', 'inv-seasonal-pumpkin-spice-zero', 'inv-sauce-pumpkin-pie', 'inv-cup-carriers', 'inv-seasonal-shortbread-torani', 'inv-seasonal-gingerbread-1883', 'inv-seasonal-brown-butter-toffee', 'inv-seasonal-cranberry', 'inv-sauce-sf-dark-chocolate', 'inv-seasonal-candy-cane', 'inv-seasonal-holiday-sprinkles', 'inv-seasonal-cinnamon-sugar']) {
             if (!migrated.some(i => i.id === newId)) {
               const fromSeed = seedById.get(newId);
               if (fromSeed) {
@@ -2695,6 +2731,7 @@ class CloudAPI {
         console.warn('[Firestore] globalSync: Little Elm par migration failed:', e);
       }
       await this.ensureParSheetDec2026();
+      await this.ensureInventoryCatalog();
     }
 
     // Additive: leftover/waste + Toast starting-qty tasks on live checklists.

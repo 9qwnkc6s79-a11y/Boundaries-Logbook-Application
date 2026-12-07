@@ -79,7 +79,7 @@ for (const storeId of ['store-prosper', 'store-elm'] as const) {
   const sfDark = items.find(entry => entry.id === SF_DARK_CHOCOLATE_ID);
   assert(sfDark?.name === 'Sugar-Free Dark Chocolate (1883)', 'sf dark chocolate name');
   assert(sfDark?.brand === '1883' && sfDark.vendor === 'TSB', '1883 stays on the TSB vendor');
-  assert(sfDark?.category === 'Seasonal Syrups', 'sf dark chocolate is a syrup');
+  assert(sfDark?.category === 'Syrups' && sfDark.syrupLine === 'seasonal', 'sf dark chocolate is a seasonal syrup');
   assert(sfDark?.unit === 'bottles', 'sf dark chocolate unit');
 
   const prosper = storeId === 'store-prosper';
@@ -91,13 +91,18 @@ for (const storeId of ['store-prosper', 'store-elm'] as const) {
   const yearRoundSf = items.find(entry => entry.id === 'inv-syrup-sf-chocolate');
   assert(yearRoundSf?.name === 'Sugar Free Chocolate (Monin)' && yearRoundSf.brand === 'Monin', 'do not rename year-round Monin sugar free chocolate');
   assert(items.some(entry => entry.id === 'inv-seasonal-shortbread-torani' && entry.brand === 'Torani'), 'leave Shortbread (Torani)');
-  assert(items.some(entry => entry.id === 'inv-seasonal-orange-torani'), 'leave Orange (Torani)');
+  assert(!items.some(entry => entry.id === 'inv-seasonal-orange-torani'), 'Orange (Torani) is off the seed');
   assert(items.some(entry => entry.id === 'inv-seasonal-peanutbutter'), 'leave Peanut Butter (Monin)');
 
   const corrected = correctWinterInventory(items);
   assert(!corrected.mutated, `${storeId} seed is already corrected`);
   assert(corrected.items === items, `${storeId} seed correction keeps the same array`);
 }
+
+const orangeLeft = correctWinterInventory([
+  item({ id: 'inv-seasonal-orange-torani', name: 'Orange (Torani, winter sub)', brand: 'Torani', par: 0 }),
+]);
+assert(!orangeLeft.mutated && orangeLeft.items.length === 1, 'winter brand pass does not drop Torani orange');
 
 // ── Stored rows: pars and counts map, old names do not linger ──
 function storedRows(sfDarkPar: number, cupcakePar: number): InventoryItem[] {
@@ -142,7 +147,7 @@ for (const [storeId, sfDarkPar, cupcakePar] of [
   assert(peppermint?.par === 3 && peppermint.name === 'Peppermint (1883)', `${storeId} peppermint par stays put`);
   const sfDark = fixed.items.find(entry => entry.id === SF_DARK_CHOCOLATE_ID);
   assert(sfDark?.name === 'Sugar-Free Dark Chocolate (1883)' && sfDark.brand === '1883' && sfDark.vendor === 'TSB', `${storeId} sf dark chocolate label`);
-  assert(sfDark?.par === sfDarkPar && sfDark.category === 'Seasonal Syrups' && sfDark.unit === 'bottles', `${storeId} sf dark chocolate par and id stay`);
+  assert(sfDark?.par === sfDarkPar && sfDark.category === 'Syrups' && sfDark.unit === 'bottles', `${storeId} sf dark chocolate par and id stay`);
   assert(fixed.items.find(entry => entry.id === 'inv-syrup-sf-chocolate')?.name === 'Sugar Free Chocolate (Monin)', 'year-round SF chocolate untouched');
   assert(fixed.items.find(entry => entry.id === 'inv-seasonal-shortbread-torani')?.name === 'Shortbread (Torani)', 'shortbread untouched');
 
