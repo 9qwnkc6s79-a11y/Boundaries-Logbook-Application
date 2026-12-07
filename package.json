@@ -15,6 +15,7 @@
     "verify:submissions-restore": "npx --yes tsx scripts/verify-submissions-restore.ts",
     "verify:upward-feedback-privacy": "npx --yes tsx scripts/verify-upward-feedback-privacy.ts",
     "verify:heath-offboard": "npx --yes tsx scripts/verify-heath-offboard.ts",
+    "verify:user-offboard": "npx --yes tsx scripts/verify-heath-offboard.ts",
     "verify:performance-reviews": "npx --yes tsx scripts/verify-performance-reviews.ts",
     "verify:fall-menu": "npx --yes tsx scripts/verify-fall-menu.ts",
     "verify:winter-syrup-brands": "npx --yes tsx scripts/verify-winter-syrup-brands.ts",
