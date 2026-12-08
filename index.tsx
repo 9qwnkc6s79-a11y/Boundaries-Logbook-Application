@@ -26,8 +26,25 @@ if (!rootElement) {
 }
 
 const root = ReactDOM.createRoot(rootElement);
-root.render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>
-);
+
+async function boot() {
+  // import.meta.env.DEV is replaced at build time so the preview chunk is omitted from production.
+  const preview = import.meta.env.DEV
+    && new URLSearchParams(window.location.search).get('cameraTile') === '1';
+  if (preview) {
+    const { CameraTilePreview } = await import('./components/CameraTilePreview');
+    root.render(
+      <React.StrictMode>
+        <CameraTilePreview />
+      </React.StrictMode>
+    );
+    return;
+  }
+  root.render(
+    <React.StrictMode>
+      <App />
+    </React.StrictMode>
+  );
+}
+
+void boot();

@@ -68,7 +68,7 @@ self.addEventListener('notificationclick', (event) => {
 // PWA Caching (existing functionality)
 // ============================================
 
-const CACHE_NAME = 'boundaries-ops-v7';
+const CACHE_NAME = 'boundaries-ops-v8';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -105,6 +105,13 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
+  const requestUrl = new URL(event.request.url);
+  // Camera responses are authed snapshots and a live MJPEG stream. A service
+  // worker that waits on the full body would buffer the stream and can serve
+  // a stale JPEG. Let the browser handle /api/camera itself.
+  if (requestUrl.pathname === '/api/camera' || requestUrl.pathname.startsWith('/api/camera/')) {
+    return;
+  }
   event.respondWith(
     caches.match(event.request).then((response) => {
       return response || fetch(event.request).catch(() => {

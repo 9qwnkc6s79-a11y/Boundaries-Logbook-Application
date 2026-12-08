@@ -17,6 +17,7 @@ import { GoogleGenAI } from "@google/genai";
 import { hashPassword, verifyPassword, isHashed } from './utils/passwordUtils';
 import { isFirebaseAuthEnabled } from './utils/authMode';
 import { hasFirebaseSession, provisionFirebaseAuth, signInWithFirebaseEmail, signOutFirebase, whenFirebaseReady } from './services/firebaseAuth';
+import { clearCameraSession, mintCameraSession } from './services/cameraClient';
 import { countQueuedUploads, forgetUploaded, rememberFailedUpload, uploadsDue } from './services/uploadQueue';
 import { replaceDataUrl } from './utils/uploadQueue';
 import { storeRosterUsers } from './utils/performanceReviews';
@@ -277,6 +278,7 @@ const App: React.FC = () => {
         } else if (savedUser && savedUser.active === false) {
           // Explicitly deactivated — clear the session
           localStorage.removeItem(SESSION_STORAGE_KEY);
+          clearCameraSession();
         } else {
           // User not found in this sync. Do NOT clear the session — a flaky
           // or partial users read used to log people out here. Keep the
@@ -352,6 +354,7 @@ const App: React.FC = () => {
     );
     if (latest && latest.active === false) {
       localStorage.removeItem(SESSION_STORAGE_KEY);
+      clearCameraSession();
       setCurrentUser(null);
     }
   }, [allUsers, currentUser]);
@@ -437,6 +440,19 @@ const App: React.FC = () => {
     });
   };
 
+  // Managers get a server-checked camera session from the password just
+  // accepted. Failure here must not block the rest of login.
+  const grantCameraAccess = async (user: User, email: string, password: string) => {
+    if (user.role !== UserRole.MANAGER && user.role !== UserRole.ADMIN) {
+      clearCameraSession();
+      return;
+    }
+    const result = await mintCameraSession(email, password);
+    if (result.ok === false && result.status !== 503) {
+      console.warn('[Camera] Camera session was not saved.', result.status);
+    }
+  };
+
   const handleLoginAction = async (email: string, pass: string): Promise<User> => {
     if (isFirebaseAuthEnabled()) {
       const fb = await signInWithFirebaseEmail(email, pass);
@@ -459,9 +475,11 @@ const App: React.FC = () => {
             }
           }
           if (found.mustChangePassword) {
+            await grantCameraAccess(found, email, pass);
             setForcePasswordChangeUser(found);
             return found;
           }
+          await grantCameraAccess(found, email, pass);
           localStorage.setItem(SESSION_STORAGE_KEY, found.email);
           setCurrentUser(found);
           return found;
@@ -540,11 +558,13 @@ const App: React.FC = () => {
 
     // If user must change password, intercept login and show password change screen
     if (migratedUser.mustChangePassword) {
+      await grantCameraAccess(migratedUser, email, pass);
       setForcePasswordChangeUser(migratedUser);
       bridgeFirebaseAfterLegacy(email, pass);
       return migratedUser;
     }
 
+    await grantCameraAccess(migratedUser, email, pass);
     // Persist session to localStorage
     localStorage.setItem(SESSION_STORAGE_KEY, found.email);
 
@@ -561,6 +581,7 @@ const App: React.FC = () => {
     const freshData = await performCloudSync();
     setAllUsers(freshData?.users || []);
 
+    await grantCameraAccess(secureUser, secureUser.email, user.password || '');
     // Persist session to localStorage
     localStorage.setItem(SESSION_STORAGE_KEY, secureUser.email);
 
@@ -591,6 +612,7 @@ const App: React.FC = () => {
     await db.syncUser(updated, { changePassword: true });
     await performCloudSync(true);
     bridgeFirebaseAfterLegacy(updated.email, newPassword);
+    await grantCameraAccess(updated, updated.email, newPassword);
 
     // Complete login
     localStorage.setItem(SESSION_STORAGE_KEY, updated.email);
@@ -1155,6 +1177,7 @@ const App: React.FC = () => {
       onTabChange={setActiveTab}
       onLogout={() => {
         localStorage.removeItem(SESSION_STORAGE_KEY);
+        clearCameraSession();
         void signOutFirebase();
         setCurrentUser(null);
       }}

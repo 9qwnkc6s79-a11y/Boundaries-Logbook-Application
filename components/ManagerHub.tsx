@@ -1815,10 +1815,8 @@ const ManagerHub: React.FC<ManagerHubProps> = ({
 
             {/* Live Cameras */}
             <CameraSection
-              org={org}
               currentStoreId={currentStoreId}
-              onSaveOrg={onSaveOrg}
-              canEdit={currentUser?.role === UserRole.ADMIN || currentUser?.role === UserRole.MANAGER}
+              currentUser={currentUser}
             />
 
             {/* Team Leader Leaderboard */}
