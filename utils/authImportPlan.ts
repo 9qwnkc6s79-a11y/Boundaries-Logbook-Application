@@ -10,8 +10,8 @@
  * staff member just typed after the legacy check succeeds.
  */
 
-import { UserRole } from '../types';
-import { isHashed } from './passwordUtils';
+import { UserRole } from '../types.js';
+import { isHashed } from './passwordUtils.js';
 
 export const AUTH_HASH_ALGORITHM = 'SHA256';
 export const AUTH_HASH_ROUNDS = 1;

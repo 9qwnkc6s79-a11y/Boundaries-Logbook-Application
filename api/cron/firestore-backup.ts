@@ -12,9 +12,10 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 
-// Self-contained on purpose. Importing ../../utils crashes the Vercel
-// function at boot (ERR_MODULE_NOT_FOUND). The pure helpers in
-// utils/firestoreBackup.ts stay the ones the unit test checks.
+// Self-contained on purpose. The pure helpers in utils/firestoreBackup.ts
+// stay the ones the unit test checks. A relative import here must end in
+// .js — package.json is "type": "module", and Vercel runs the transpiled
+// file as Node ESM (see scripts/verify-api-esm.ts).
 
 export const config = { maxDuration: 300 };
 

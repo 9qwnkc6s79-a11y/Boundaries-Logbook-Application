@@ -5,8 +5,8 @@
  * which only works while enforceAuth is still off.
  */
 
-import { loadServiceAccountFromEnv } from '../utils/firebaseAdminApp';
-import { snapshotDocId, type StoreDaySnapshot } from '../utils/toastSnapshot';
+import { loadServiceAccountFromEnv } from '../utils/firebaseAdminApp.js';
+import { snapshotDocId, type StoreDaySnapshot } from '../utils/toastSnapshot.js';
 
 const PROJECT = 'boundaries-logbook-app';
 const API_KEY = 'AIzaSyDbOuTQGRW2LtQUpRFHmcXj782Zp4tEKvQ';
@@ -45,7 +45,7 @@ export async function writeSnapshot(snapshot: StoreDaySnapshot): Promise<void> {
   const id = snapshotDocId(snapshot.storeId, snapshot.businessDate);
   const ref = db.doc(`organizations/${ORG}/toastSnapshots/${id}`);
   const prev = await ref.get();
-  const { mergeSnapshot } = await import('../utils/toastSnapshot');
+  const { mergeSnapshot } = await import('../utils/toastSnapshot.js');
   const next = mergeSnapshot(prev.exists ? prev.data() as StoreDaySnapshot : null, snapshot);
   await ref.set(next);
 }

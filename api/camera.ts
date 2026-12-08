@@ -40,14 +40,14 @@
 
 import { createHash } from 'node:crypto';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { mergeUserRecords, type UserRecord } from '../utils/userRecords';
-import { cameraTileById } from '../utils/cameraTiles';
+import { mergeUserRecords, type UserRecord } from '../utils/userRecords.js';
+import { cameraTileById } from '../utils/cameraTiles.js';
 import {
   MAX_SNAPSHOT_BYTES,
   ROLE_CACHE_MS,
   SNAPSHOT_TIMEOUT_MS,
   STREAM_BUDGET_MS,
-} from '../utils/cameraTiming';
+} from '../utils/cameraTiming.js';
 import {
   bearerKind,
   firstQuery,
@@ -61,8 +61,8 @@ import {
   userByEmail,
   verifyCameraSession,
   type CameraAccess,
-} from '../utils/cameraFeed';
-import { loadServiceAccountFromEnv } from '../utils/firebaseAdminApp';
+} from '../utils/cameraFeed.js';
+import { loadServiceAccountFromEnv } from '../utils/firebaseAdminApp.js';
 
 export const config = { maxDuration: 60 };
 

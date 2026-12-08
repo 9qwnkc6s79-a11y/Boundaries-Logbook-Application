@@ -15,9 +15,9 @@
 
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { verifyPassword } from '../utils/passwordUtils';
-import { claimsForUser } from '../utils/authImportPlan';
-import { loadServiceAccountFromEnv } from '../utils/firebaseAdminApp';
+import { verifyPassword } from '../utils/passwordUtils.js';
+import { claimsForUser } from '../utils/authImportPlan.js';
+import { loadServiceAccountFromEnv } from '../utils/firebaseAdminApp.js';
 
 export const config = { maxDuration: 30 };
 
