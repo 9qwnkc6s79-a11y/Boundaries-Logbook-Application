@@ -1,8 +1,8 @@
 /**
  * Kept so /api/cron/toast-snapshots does not crash.
- * Vercel does not ship local imports for a function, so this file imports
- * nothing from the repo. The scheduled job is /api/manager-budget, which
- * saves snapshots only when Authorization is Bearer CRON_SECRET.
+ * This file imports nothing from the repo. A relative import would need a
+ * .js extension (Node ESM on Vercel). The scheduled job is /api/manager-budget,
+ * which saves snapshots only when Authorization is Bearer CRON_SECRET.
  * Without that secret this route returns 401 and writes nothing.
  */
 import { createHash, timingSafeEqual } from 'node:crypto';

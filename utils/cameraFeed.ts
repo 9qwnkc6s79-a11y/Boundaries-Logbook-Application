@@ -4,10 +4,10 @@
  * signing and password checks that belong on the server.
  */
 
-import { verifyPassword } from './passwordUtils';
-import { cameraTileById, roleCanViewCamera } from './cameraTiles';
-import { SESSION_TTL_MS } from './cameraTiming';
-import type { UserRecord } from './userRecords';
+import { verifyPassword } from './passwordUtils.js';
+import { cameraTileById, roleCanViewCamera } from './cameraTiles.js';
+import { SESSION_TTL_MS } from './cameraTiming.js';
+import type { UserRecord } from './userRecords.js';
 
 export interface CameraPrincipal {
   id: string;

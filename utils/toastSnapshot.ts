@@ -3,7 +3,7 @@
  * showing Unavailable after a live 429. A missing day is never stored as $0.
  */
 
-import { eachDate } from './logbookRecords';
+import { eachDate } from './logbookRecords.js';
 
 export interface StoreDaySnapshot {
   storeId: 'store-elm' | 'store-prosper';
