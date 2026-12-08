@@ -64,13 +64,18 @@ export interface Organization {
   };
   createdAt: string;
   plan?: string;           // 'starter' | 'pro' | 'scale'
-  cameras?: CameraFeedConfig[];  // Per-store live camera feeds shown on the dashboard
+  /**
+   * Legacy pasted camera URLs. The drive-thru tile does not read this.
+   * Cameras are utils/cameraTiles.ts plus the /api/camera proxy.
+   */
+  cameras?: CameraFeedConfig[];
 }
 
+/** Legacy shape kept so older org documents still type-check. Not used by the drive-thru tile. */
 export interface CameraFeedConfig {
   storeId: string;
-  name?: string;   // Display label, e.g. "Drive-Thru"
-  url: string;     // HTTPS stream/page URL: HLS (.m3u8), MJPEG, snapshot JPEG, or embeddable page
+  name?: string;
+  url: string;
 }
 
 export interface ManualSection {
