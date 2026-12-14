@@ -561,6 +561,17 @@ async function listCameras(deps: CameraDeps): Promise<CameraResult> {
 let directoryCache: { at: number; users: UserRecord[] } | null = null;
 const firebaseIdentityCache = new Map<string, { at: number; identity: FirebaseIdentity }>();
 
+export async function authorizeCameraRequest(
+  authorization: string | undefined,
+  deps: CameraDeps,
+): Promise<CameraAccess | { ok: false; status: 401; error: 'unauthorized' }> {
+  return authorize(authorization, deps);
+}
+
+export function cameraProductionDeps(signal?: AbortSignal): CameraDeps {
+  return productionDeps(signal);
+}
+
 export function clearDirectoryCache(): void {
   directoryCache = null;
   firebaseIdentityCache.clear();
