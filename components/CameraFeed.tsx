@@ -352,8 +352,8 @@ const CameraTileView: React.FC<{
 
         {phase === 'auth' && (
           <form onSubmit={unlock} className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-neutral-950 text-center p-6">
-            <p className="text-sm font-black text-white">Sign in again to view this camera</p>
-            <p className="text-[11px] text-neutral-400 max-w-xs">Managers use the same BrewShift password. It is checked on the server and not saved in the browser.</p>
+            <p className="text-sm font-black text-white">Enter your password to show this camera</p>
+            <p className="text-[11px] text-neutral-400 max-w-xs">Same BrewShift password. It is checked on the server once, then this login keeps the cameras on.</p>
             <label className="sr-only" htmlFor={`camera-password-${camera.id}`}>Password</label>
             <input
               id={`camera-password-${camera.id}`}

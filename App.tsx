@@ -17,7 +17,7 @@ import { GoogleGenAI } from "@google/genai";
 import { hashPassword, verifyPassword, isHashed } from './utils/passwordUtils';
 import { isFirebaseAuthEnabled } from './utils/authMode';
 import { hasFirebaseSession, provisionFirebaseAuth, signInWithFirebaseEmail, signOutFirebase, whenFirebaseReady } from './services/firebaseAuth';
-import { clearCameraSession, mintCameraSession } from './services/cameraClient';
+import { bindCameraSessionUser, clearCameraSession, ensureCameraSession, mintCameraSession } from './services/cameraClient';
 import { countQueuedUploads, forgetUploaded, rememberFailedUpload, uploadsDue } from './services/uploadQueue';
 import { replaceDataUrl } from './utils/uploadQueue';
 import { storeRosterUsers } from './utils/performanceReviews';
@@ -379,6 +379,15 @@ const App: React.FC = () => {
     }
   }, [currentUser]);
 
+  // A restored login only has the email. Renew the camera session that login
+  // already minted so the dashboard tiles do not ask for the password.
+  useEffect(() => {
+    if (!currentUser || (currentUser.role !== UserRole.MANAGER && currentUser.role !== UserRole.ADMIN)) return;
+    void ensureCameraSession();
+    const id = window.setInterval(() => { void ensureCameraSession(); }, 60 * 60 * 1000);
+    return () => window.clearInterval(id);
+  }, [currentUser]);
+
   // Clear Toast POS data when switching stores to prevent showing wrong store's data
   useEffect(() => {
     console.log(`[App] Store changed to ${currentStoreId}, clearing Toast data`);
@@ -441,7 +450,8 @@ const App: React.FC = () => {
   };
 
   // Managers get a server-checked camera session from the password just
-  // accepted. Failure here must not block the rest of login.
+  // accepted. Failure here must not block the rest of login. The open app
+  // renews that session, so a later visit does not ask for the password.
   const grantCameraAccess = async (user: User, email: string, password: string) => {
     if (user.role !== UserRole.MANAGER && user.role !== UserRole.ADMIN) {
       clearCameraSession();
@@ -1116,6 +1126,12 @@ const App: React.FC = () => {
     console.log('[App] Toast roster already in sync');
     return 0;
   }, [allUsers, currentOrg?.id, performCloudSync]);
+
+  bindCameraSessionUser(
+    currentUser && (currentUser.role === UserRole.MANAGER || currentUser.role === UserRole.ADMIN)
+      ? currentUser.email
+      : null,
+  );
 
   if (isInitialLoading) {
     return (

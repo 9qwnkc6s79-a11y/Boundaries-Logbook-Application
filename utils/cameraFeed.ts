@@ -6,7 +6,7 @@
 
 import { verifyPassword } from './passwordUtils.js';
 import { allowedCameraById, cleanCameraName, roleCanViewCamera, type CameraTile } from './cameraTiles.js';
-import { SESSION_TTL_MS } from './cameraTiming.js';
+import { SESSION_REFRESH_GRACE_MS, SESSION_TTL_MS } from './cameraTiming.js';
 import type { UserRecord } from './userRecords.js';
 
 export interface CameraPrincipal {
@@ -349,10 +349,16 @@ export async function signCameraSession(
   return { token: `${body}.${sig}`, expiresAt };
 }
 
+/**
+ * graceMs is only for exchanging a recently expired session for a new one.
+ * Image and stream checks call this with no grace, so an expired token
+ * cannot pull a frame.
+ */
 export async function verifyCameraSession(
   token: string,
   secret: string | undefined,
   now = Date.now(),
+  options?: { graceMs?: number },
 ): Promise<{ ok: true; claims: CameraSessionClaims } | { ok: false; error: 'unauthorized' | 'not-configured' }> {
   if (!secret) return { ok: false, error: 'not-configured' };
   if (!token || token.length > SESSION_TOKEN_MAX || bearerKind(token) !== 'session') {
@@ -372,7 +378,11 @@ export async function verifyCameraSession(
   if (!parsed || typeof parsed.exp !== 'number' || typeof parsed.email !== 'string' || typeof parsed.role !== 'string') {
     return { ok: false, error: 'unauthorized' };
   }
-  if (!parsed.email || parsed.exp <= now) return { ok: false, error: 'unauthorized' };
+  const grace = options?.graceMs ?? 0;
+  if (!Number.isFinite(grace) || grace < 0 || grace > SESSION_REFRESH_GRACE_MS) {
+    return { ok: false, error: 'unauthorized' };
+  }
+  if (!parsed.email || parsed.exp + grace <= now) return { ok: false, error: 'unauthorized' };
   if (parsed.exp > now + SESSION_TTL_MS + 60_000) return { ok: false, error: 'unauthorized' };
   return { ok: true, claims: parsed };
 }

@@ -14,15 +14,27 @@ import {
 } from '../utils/cameraTiles.ts';
 import {
   CAMERA_LIST_CACHE_MS,
+  cameraSessionNeedsRefresh,
   FUNCTION_MAX_DURATION_SEC,
   LIVE_WINDOW_MS,
   MAX_SNAPSHOT_BYTES,
   nextSnapshotDelay,
+  SESSION_REFRESH_GRACE_MS,
+  SESSION_REFRESH_WITHIN_MS,
+  SESSION_TTL_MS,
   SNAPSHOT_INTERVAL_MS,
   SNAPSHOT_TIMEOUT_MS,
   STREAM_BUDGET_MS,
 } from '../utils/cameraTiming.ts';
 import { pushMjpegChunk, takeJpegs } from '../utils/mjpegFrames.ts';
+import {
+  bindCameraSessionUser,
+  cameraAuthorizationCandidates,
+  clearCameraSession,
+  ensureCameraSession,
+  readCameraSession,
+  writeCameraSession,
+} from '../services/cameraClient.ts';
 import {
   bearerKind,
   cameraApiBase,
@@ -127,6 +139,13 @@ async function main() {
   assert(STREAM_BUDGET_MS < FUNCTION_MAX_DURATION_SEC * 1000, 'live proxy ends before the function limit');
   assert(LIVE_WINDOW_MS >= 2 * 60 * 1000 && LIVE_WINDOW_MS <= 5 * 60 * 1000, 'live window is a few minutes');
   assert(MAX_SNAPSHOT_BYTES >= 64_000, 'snapshots of about 64KB fit');
+  assert(SESSION_TTL_MS >= 7 * 24 * 60 * 60 * 1000, 'camera session outlasts a store week without a password');
+  assert(SESSION_REFRESH_WITHIN_MS < SESSION_TTL_MS, 'renewal starts before the session ends');
+  assert(SESSION_REFRESH_GRACE_MS >= 7 * 24 * 60 * 60 * 1000, 'a lapsed session can be renewed for a week');
+  assert(cameraSessionNeedsRefresh(NOW + SESSION_TTL_MS, NOW) === 'fresh', 'a new session is not renewed immediately');
+  assert(cameraSessionNeedsRefresh(NOW + 8 * 60 * 60 * 1000, NOW) === 'refresh', 'an 8-hour session is renewed before it dies');
+  assert(cameraSessionNeedsRefresh(NOW - 60_000, NOW) === 'refresh', 'a recently expired session can be renewed');
+  assert(cameraSessionNeedsRefresh(NOW - SESSION_REFRESH_GRACE_MS, NOW) === 'expired', 'past the renewal window the password is required');
 
   assert(cameraApiBase('https://cameras.example.com/') === 'https://cameras.example.com', 'trailing slash is an origin');
   assert(cameraApiBase('http://cameras.example.com') === null, 'http origin rejected');
@@ -413,6 +432,127 @@ async function main() {
   }, deps({ env: { sessionSecret: '' }, loadDirectory: async () => directory }));
   assert(noSecret.kind === 'json' && noSecret.status === 503, 'session mint requires the secret');
 
+  const lapsed = await signCameraSession(
+    { sub: 'u-mgr', email: 'gm@boundariescoffee.com', role: 'MANAGER' },
+    SECRET,
+    NOW - SESSION_TTL_MS - 60_000,
+  );
+  const lapsedGet = deps({ loadDirectory: async () => directory });
+  const lapsedImage = await handleCamera({
+    method: 'GET',
+    query: { id: 'little-elm-entry', mode: 'snapshot' },
+    authorization: `Bearer ${lapsed.token}`,
+  }, lapsedGet);
+  assert(lapsedImage.kind === 'json' && lapsedImage.status === 401, 'an expired session cannot fetch an image');
+  assert(lapsedGet.calls.length === 0, 'an expired session does not reach the camera');
+  const lapsedCheck = await verifyCameraSession(lapsed.token, SECRET, NOW, { graceMs: SESSION_REFRESH_GRACE_MS });
+  assert(lapsedCheck.ok, 'the renewal window still accepts that session');
+  const imageCheck = await verifyCameraSession(lapsed.token, SECRET, NOW);
+  assert(!imageCheck.ok, 'image checks do not use the renewal window');
+
+  const renewed = await handleCamera({
+    method: 'POST',
+    query: {},
+    authorization: `Bearer ${lapsed.token}`,
+    body: { refresh: true, email: 'bar@boundariescoffee.com' },
+  }, deps({ loadDirectory: async () => directory }));
+  assert(renewed.kind === 'json' && renewed.status === 200, 'a lapsed manager session renews without the password');
+  if (renewed.kind === 'json') {
+    assert(renewed.body.email === 'gm@boundariescoffee.com', 'renewal keeps the signed person, not the body email');
+    assert(renewed.body.expiresAt === NOW + SESSION_TTL_MS, 'renewal grants a full lifetime');
+    assert(!JSON.stringify(renewed.body).includes(password), 'renewal response has no password');
+  }
+  const renewedToken = renewed.kind === 'json' ? String(renewed.body.token) : '';
+  const afterRenew = await handleCamera({
+    method: 'GET',
+    query: { id: 'little-elm-entry', mode: 'snapshot' },
+    authorization: `Bearer ${renewedToken}`,
+  }, deps({ loadDirectory: async () => directory }));
+  assert(afterRenew.kind === 'jpeg', 'a renewed session can fetch a snapshot');
+
+  const dead = await signCameraSession(
+    { sub: 'u-mgr', email: 'gm@boundariescoffee.com', role: 'MANAGER' },
+    SECRET,
+    NOW - SESSION_TTL_MS - SESSION_REFRESH_GRACE_MS - 60_000,
+  );
+  const tooOld = await handleCamera({
+    method: 'POST',
+    query: {},
+    authorization: `Bearer ${dead.token}`,
+    body: { refresh: true },
+  }, deps({ loadDirectory: async () => directory }));
+  assert(tooOld.kind === 'json' && tooOld.status === 401, 'a session past the renewal window needs the password');
+
+  const noBearerRenew = await handleCamera({
+    method: 'POST',
+    query: {},
+    body: { refresh: true },
+  }, deps({ loadDirectory: async () => directory }));
+  assert(noBearerRenew.kind === 'json' && noBearerRenew.status === 401, 'renewal without a session is unauthorized');
+
+  const demotedRenew = deps({
+    loadDirectory: async () => [{ ...manager, role: 'TRAINEE', password: hash }],
+  });
+  const demotedSession = await handleCamera({
+    method: 'POST',
+    query: {},
+    authorization: `Bearer ${lapsed.token}`,
+    body: { refresh: true },
+  }, demotedRenew);
+  assert(demotedSession.kind === 'json' && demotedSession.status === 403, 'a demoted manager cannot renew');
+  assert(demotedRenew.calls.length === 0, 'a refused renewal does not touch the camera');
+
+  const inactiveRenew = await handleCamera({
+    method: 'POST',
+    query: {},
+    authorization: `Bearer ${lapsed.token}`,
+    body: { refresh: true },
+  }, deps({
+    loadDirectory: async () => [{ ...manager, active: false, password: hash }],
+  }));
+  assert(inactiveRenew.kind === 'json' && inactiveRenew.status === 403, 'a deactivated manager cannot renew');
+
+  let firebaseRenewChecked = false;
+  const firebaseRenew = await handleCamera({
+    method: 'POST',
+    query: {},
+    authorization: 'Bearer header.payload.signature',
+    body: { refresh: true },
+  }, deps({
+    loadDirectory: async () => directory,
+    verifyFirebase: async () => {
+      firebaseRenewChecked = true;
+      return { uid: 'u-mgr', email: 'gm@boundariescoffee.com', role: 'MANAGER' };
+    },
+  }));
+  assert(firebaseRenew.kind === 'json' && firebaseRenew.status === 401, 'a firebase token is not renewed as a camera session');
+  assert(!firebaseRenewChecked, 'renewal does not treat a firebase token as a camera session');
+
+  const directoryDown = await handleCamera({
+    method: 'POST',
+    query: {},
+    authorization: `Bearer ${lapsed.token}`,
+    body: { refresh: true },
+  }, deps({
+    loadDirectory: async () => { throw new Error('firestore down'); },
+  }));
+  assert(directoryDown.kind === 'json' && directoryDown.status === 200, 'a signed manager still renews when the directory is down');
+
+  const traineeSigned = await signCameraSession(
+    { sub: 'u-bar', email: 'bar@boundariescoffee.com', role: 'TRAINEE' },
+    SECRET,
+    NOW,
+  );
+  const traineeRenew = await handleCamera({
+    method: 'POST',
+    query: {},
+    authorization: `Bearer ${traineeSigned.token}`,
+    body: { refresh: true },
+  }, deps({
+    loadDirectory: async () => { throw new Error('firestore down'); },
+  }));
+  assert(traineeRenew.kind === 'json' && traineeRenew.status === 403, 'a trainee session does not renew when the directory is down');
+
   const firebaseOk = await handleCamera({
     method: 'GET',
     query: { id: 'little-elm-entry', mode: 'snapshot' },
@@ -626,6 +766,73 @@ async function main() {
 
   clearCameraListCache();
 
+  const memory = new Map<string, string>();
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) => memory.get(key) ?? null,
+      setItem: (key: string, value: string) => { memory.set(key, String(value)); },
+      removeItem: (key: string) => { memory.delete(key); },
+      clear: () => { memory.clear(); },
+      key: (index: number) => Array.from(memory.keys())[index] ?? null,
+      get length() { return memory.size; },
+    },
+  });
+  const wall = Date.now();
+  assert(cameraAuthorizationCandidates(null, null).length === 0, 'no login means no camera header');
+  assert(
+    cameraAuthorizationCandidates('firebase-token', 'camera-token').join() === 'Bearer firebase-token,Bearer camera-token',
+    'a camera session is the fallback when firebase is rejected',
+  );
+  assert(cameraAuthorizationCandidates(null, 'camera-token').join() === 'Bearer camera-token', 'legacy login uses the camera session');
+
+  writeCameraSession({ token: 'kept.session', expiresAt: wall - 60_000, email: 'GM@boundariescoffee.com' });
+  assert(readCameraSession(wall) === null, 'an expired session is not sent on an image request');
+  assert(memory.get('boundaries_camera_session'), 'an expired session stays on this computer so it can be renewed');
+  writeCameraSession({ token: 'old.session', expiresAt: wall - SESSION_REFRESH_GRACE_MS - 1000, email: 'gm@boundariescoffee.com' });
+  assert(readCameraSession(wall) === null && !memory.has('boundaries_camera_session'), 'a session past the renewal window is removed');
+
+  const realFetch = globalThis.fetch;
+  try {
+    bindCameraSessionUser('gm@boundariescoffee.com');
+    writeCameraSession({ token: 'other.session', expiresAt: wall + SESSION_TTL_MS, email: 'other@boundariescoffee.com' });
+    let mismatchCalls = 0;
+    globalThis.fetch = async () => {
+      mismatchCalls += 1;
+      return new Response('no', { status: 500 });
+    };
+    const mismatch = await ensureCameraSession();
+    assert(mismatch === false && mismatchCalls === 0, 'someone else\'s camera session is not renewed');
+    assert(!memory.has('boundaries_camera_session'), 'a mismatched camera session is cleared');
+
+    writeCameraSession({ token: 'lapsed.session', expiresAt: wall - 60_000, email: 'gm@boundariescoffee.com' });
+    let renewCalls = 0;
+    globalThis.fetch = async (_input, init) => {
+      renewCalls += 1;
+      const headers = new Headers(init?.headers);
+      assert(headers.get('authorization') === 'Bearer lapsed.session', 'renewal sends the saved session');
+      const sent = JSON.parse(String(init?.body));
+      assert(sent.refresh === true && sent.password === undefined, 'renewal does not send a password');
+      return new Response(JSON.stringify({
+        token: 'renewed.session',
+        expiresAt: wall + SESSION_TTL_MS,
+        email: 'gm@boundariescoffee.com',
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    const renewedLocal = await ensureCameraSession();
+    assert(renewedLocal === true && renewCalls === 1, 'a saved lapsed session renews once');
+    const usable = readCameraSession(wall);
+    assert(usable?.token === 'renewed.session', 'image requests use the renewed session');
+
+    renewCalls = 0;
+    const again = await ensureCameraSession();
+    assert(again === true && renewCalls === 0, 'a fresh session does not call the server');
+  } finally {
+    globalThis.fetch = realFetch;
+    bindCameraSessionUser(null);
+    clearCameraSession();
+  }
+
   const clientFiles = [
     'components/CameraFeed.tsx',
     'components/CameraTilePreview.tsx',
@@ -652,6 +859,12 @@ async function main() {
   assert(feed.includes('fetchCameraList'), 'the tile loads cameras from the proxy');
   assert(feed.includes('camerasToShow'), 'a failed list falls back in the tile');
   assert(feed.includes('camera busy'), 'a busy stream falls back to snapshots');
+  const client = readFileSync('services/cameraClient.ts', 'utf8');
+  assert(client.includes('refresh: true'), 'the browser renews a camera session without a password');
+  assert(client.includes('ensureCameraSession'), 'image requests renew the session first');
+  const app = readFileSync('App.tsx', 'utf8');
+  assert(app.includes('ensureCameraSession'), 'a restored manager login renews the camera session');
+  assert(app.includes('bindCameraSessionUser'), 'the open login is the person the camera session belongs to');
 
   console.log('camera feed checks passed');
 }
