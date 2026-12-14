@@ -5,6 +5,11 @@
  * GET  /api/camera?id=little-elm-entry&mode=snapshot
  * GET  /api/camera?id=little-elm-entry&mode=stream
  * POST /api/camera   { email, password }  → BrewShift camera session
+ * POST /api/camera   { refresh: true }
+ *      Authorization: Bearer <camera session>
+ *      Slides that session forward. No password. Role and active are
+ *      re-checked. A session that expired inside the renewal window still
+ *      qualifies. Image routes keep requiring an unexpired token.
  *
  * The browser never sees the upstream host. mode=list reads GET /api/cameras
  * and returns allowlisted tiles (cached about 60s). Snapshot and stream ids
@@ -19,9 +24,19 @@
  *      GOOGLE_APPLICATION_CREDENTIALS) is set. Otherwise Identity Toolkit
  *      accounts:lookup with the public web API key already used by this app.
  *   2. Authorization: Bearer <BrewShift camera session>
- *      Minted by POST after the same password check as login. Signed with
- *      CAMERA_SESSION_SECRET. This is the path while VITE_FIREBASE_AUTH_ENABLED
- *      is off (today's production login).
+ *      Minted by POST after the same password check as login, then renewed
+ *      by POST { refresh: true } while the person stays a manager or admin.
+ *      Signed with CAMERA_SESSION_SECRET. This is the path while
+ *      VITE_FIREBASE_AUTH_ENABLED is off (today's production login).
+ *
+ * The login saved on a store PC is the email in localStorage
+ * (boundaries_session_email). That string is not a bearer, and this route
+ * does not accept it: with enforcement off, the staff list is world-readable,
+ * so an email by itself does not prove anyone logged in. Production login
+ * also does not create a Firebase ID token while the auth flag is off, so
+ * FIREBASE_SERVICE_ACCOUNT_JSON is not what lets an already-open login see
+ * cameras. The camera session minted from the password is. Login mints it,
+ * and the open app renews it, so a manager does not type the password again.
  *
  * Role is MANAGER or ADMIN, re-read from Firestore at most every few minutes.
  * Active: false is rejected.
@@ -53,6 +68,7 @@ import {
   MAX_CAMERA_LIST_BYTES,
   MAX_SNAPSHOT_BYTES,
   ROLE_CACHE_MS,
+  SESSION_REFRESH_GRACE_MS,
   SNAPSHOT_TIMEOUT_MS,
   STREAM_BUDGET_MS,
 } from '../utils/cameraTiming.js';
@@ -365,6 +381,61 @@ function safeJson(raw: string): unknown {
   }
 }
 
+function isRefreshBody(body: unknown): boolean {
+  const source = typeof body === 'string' ? safeJson(body) : body;
+  if (!source || typeof source !== 'object') return false;
+  return (source as { refresh?: unknown }).refresh === true;
+}
+
+/** New camera session from one the server already signed. Password is not involved. */
+async function renewCameraSession(
+  authorization: string | undefined,
+  deps: CameraDeps,
+): Promise<CameraResult> {
+  if (!deps.env.sessionSecret) return json(503, 'camera sign-in not configured');
+  const token = readBearer(authorization);
+  if (!token) return json(401, 'unauthorized');
+  const session = await verifyCameraSession(token, deps.env.sessionSecret, deps.now(), {
+    graceMs: SESSION_REFRESH_GRACE_MS,
+  });
+  if (!session.ok) return json(401, 'unauthorized');
+
+  let directory: UserRecord | null | undefined;
+  try {
+    const users = await deps.loadDirectory();
+    directory = userByEmail(users, session.claims.email);
+  } catch (error) {
+    console.error('[camera] directory read failed', error instanceof Error ? error.message : 'unknown');
+    directory = undefined;
+  }
+  const access = resolvePrincipal(
+    { id: session.claims.sub, email: session.claims.email, role: session.claims.role },
+    directory,
+  );
+  if (!access.ok) return json(access.status, access.error);
+
+  const signed = await signCameraSession(
+    {
+      sub: access.principal.id,
+      email: access.principal.email,
+      role: access.principal.role,
+    },
+    deps.env.sessionSecret,
+    deps.now(),
+  );
+  return {
+    kind: 'json',
+    status: 200,
+    headers: { 'Cache-Control': 'no-store' },
+    body: {
+      token: signed.token,
+      expiresAt: signed.expiresAt,
+      role: access.principal.role,
+      email: access.principal.email,
+    },
+  };
+}
+
 export async function handleCamera(
   input: {
     method: string;
@@ -379,7 +450,10 @@ export async function handleCamera(
   if (method === 'POST') {
     if (!deps.env.sessionSecret) return json(503, 'camera sign-in not configured');
     const creds = readBody(input.body);
-    if (!creds) return json(400, 'email and password are required');
+    if (!creds) {
+      if (isRefreshBody(input.body)) return renewCameraSession(input.authorization, deps);
+      return json(400, 'email and password are required');
+    }
     let users: UserRecord[];
     try {
       users = await deps.loadDirectory();

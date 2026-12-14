@@ -3,7 +3,7 @@
  */
 
 import { pushMjpegChunk } from '../utils/mjpegFrames';
-import { LIVE_FIRST_FRAME_MS } from '../utils/cameraTiming';
+import { cameraSessionNeedsRefresh, LIVE_FIRST_FRAME_MS } from '../utils/cameraTiming';
 import { cameraTilesFromListBody, type CameraTile } from '../utils/cameraTiles';
 
 const STORAGE_KEY = 'boundaries_camera_session';
@@ -20,30 +20,46 @@ export interface CameraCallError {
   error: string;
 }
 
-export function readCameraSession(now = Date.now()): StoredCameraSession | null {
+function readStoredCameraSession(): StoredCameraSession | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as StoredCameraSession;
-    if (!parsed || typeof parsed.token !== 'string' || typeof parsed.expiresAt !== 'number') {
+    if (!parsed || typeof parsed.token !== 'string' || typeof parsed.expiresAt !== 'number' || !Number.isFinite(parsed.expiresAt)) {
       localStorage.removeItem(STORAGE_KEY);
       return null;
     }
-    if (parsed.expiresAt <= now) {
-      localStorage.removeItem(STORAGE_KEY);
-      return null;
-    }
-    return parsed;
+    return {
+      token: parsed.token,
+      expiresAt: parsed.expiresAt,
+      email: typeof parsed.email === 'string' ? parsed.email.trim().toLowerCase() : '',
+    };
   } catch {
     return null;
   }
+}
+
+/**
+ * Token to send on an image request. A session inside the renewal window is
+ * kept in localStorage even after exp, so the next open can renew it.
+ * Past that window it is removed.
+ */
+export function readCameraSession(now = Date.now()): StoredCameraSession | null {
+  const stored = readStoredCameraSession();
+  if (!stored) return null;
+  if (cameraSessionNeedsRefresh(stored.expiresAt, now) === 'expired') {
+    localStorage.removeItem(STORAGE_KEY);
+    return null;
+  }
+  if (stored.expiresAt <= now) return null;
+  return stored;
 }
 
 export function writeCameraSession(session: StoredCameraSession): void {
   localStorage.setItem(STORAGE_KEY, JSON.stringify({
     token: session.token,
     expiresAt: session.expiresAt,
-    email: session.email,
+    email: session.email.trim().toLowerCase(),
   }));
 }
 
@@ -67,17 +83,90 @@ async function firebaseIdToken(): Promise<string | null> {
   }
 }
 
+/**
+ * Firebase first when that login exists, then the BrewShift camera session.
+ * A rejected Firebase token must not hide a valid camera session.
+ */
+export function cameraAuthorizationCandidates(firebaseToken: string | null, sessionToken: string | null): string[] {
+  const out: string[] = [];
+  if (firebaseToken) out.push(`Bearer ${firebaseToken}`);
+  if (sessionToken) {
+    const bearer = `Bearer ${sessionToken}`;
+    if (bearer !== out[0]) out.push(bearer);
+  }
+  return out;
+}
+
 /** Firebase ID token when that session exists, otherwise the BrewShift camera session. */
 export async function cameraAuthorizationHeader(): Promise<string | null> {
-  const firebaseToken = await firebaseIdToken();
-  if (firebaseToken) return `Bearer ${firebaseToken}`;
-  const session = readCameraSession();
-  if (!session) return null;
-  return `Bearer ${session.token}`;
+  const candidates = cameraAuthorizationCandidates(await firebaseIdToken(), readCameraSession()?.token ?? null);
+  return candidates[0] ?? null;
+}
+
+let boundCameraEmail: string | null = null;
+let renewing: Promise<boolean> | null = null;
+
+/** Who the open BrewShift login is, so a saved camera session for someone else is not renewed. */
+export function bindCameraSessionUser(email: string | null): void {
+  const clean = (email || '').trim().toLowerCase();
+  boundCameraEmail = clean || null;
+}
+
+async function renewStoredCameraSession(): Promise<boolean> {
+  const now = Date.now();
+  const stored = readStoredCameraSession();
+  if (!stored) return false;
+  if (boundCameraEmail && stored.email && stored.email !== boundCameraEmail) {
+    clearCameraSession();
+    return false;
+  }
+  const freshness = cameraSessionNeedsRefresh(stored.expiresAt, now);
+  if (freshness === 'expired') {
+    clearCameraSession();
+    return false;
+  }
+  if (freshness === 'fresh') return true;
+  try {
+    const response = await fetch('/api/camera', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${stored.token}`,
+      },
+      cache: 'no-store',
+      body: JSON.stringify({ refresh: true }),
+    });
+    const body = await response.json().catch(() => ({} as { token?: string; expiresAt?: number; email?: string; error?: string }));
+    if (response.ok && typeof body.token === 'string' && typeof body.expiresAt === 'number') {
+      const email = typeof body.email === 'string' && body.email.trim() ? body.email : stored.email;
+      writeCameraSession({ token: body.token, expiresAt: body.expiresAt, email });
+      return true;
+    }
+    if (response.status === 401 || response.status === 403) {
+      clearCameraSession();
+      return false;
+    }
+    return stored.expiresAt > now;
+  } catch {
+    return stored.expiresAt > now;
+  }
+}
+
+/**
+ * Slide the saved camera session forward when it is close to expiring or
+ * already inside the renewal window. No password. Safe to call on every
+ * snapshot; a fresh session does not hit the network.
+ */
+export function ensureCameraSession(): Promise<boolean> {
+  if (renewing) return renewing;
+  renewing = renewStoredCameraSession().finally(() => {
+    renewing = null;
+  });
+  return renewing;
 }
 
 export function cameraErrorMessage(status: number, error: string): string {
-  if (status === 401 || error === 'unauthorized') return 'Sign in again to view this camera.';
+  if (status === 401 || error === 'unauthorized') return 'Enter your password to view this camera.';
   if (status === 403 || error === 'forbidden') return "You don't have access to this camera.";
   if (error === 'camera sign-in not configured') return "Camera sign-in isn't configured on the server yet.";
   if (error === 'camera not configured' || status === 503) return "Camera isn't set up on the server yet.";
@@ -109,19 +198,28 @@ export async function mintCameraSession(
 }
 
 async function authedGet(url: string, signal: AbortSignal): Promise<Response | CameraCallError> {
-  const authorization = await cameraAuthorizationHeader();
-  if (!authorization) return { ok: false, status: 401, error: 'unauthorized' };
-  try {
-    return await fetch(url, {
-      method: 'GET',
-      cache: 'no-store',
-      signal,
-      headers: { Authorization: authorization },
-    });
-  } catch (error) {
-    if (signal.aborted) throw error;
-    return { ok: false, status: 0, error: 'camera offline' };
+  if (!signal.aborted) await ensureCameraSession();
+  const candidates = cameraAuthorizationCandidates(await firebaseIdToken(), readCameraSession()?.token ?? null);
+  if (candidates.length === 0) return { ok: false, status: 401, error: 'unauthorized' };
+  let last: Response | CameraCallError = { ok: false, status: 401, error: 'unauthorized' };
+  for (let i = 0; i < candidates.length; i++) {
+    try {
+      const response = await fetch(url, {
+        method: 'GET',
+        cache: 'no-store',
+        signal,
+        headers: { Authorization: candidates[i] },
+      });
+      const retry = response.status === 401 && i < candidates.length - 1;
+      if (!retry) return response;
+      try { await response.body?.cancel(); } catch { /* try the camera session */ }
+      last = response;
+    } catch (error) {
+      if (signal.aborted) throw error;
+      return { ok: false, status: 0, error: 'camera offline' };
+    }
   }
+  return last;
 }
 
 export async function fetchCameraList(

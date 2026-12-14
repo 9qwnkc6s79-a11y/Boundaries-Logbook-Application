@@ -124,7 +124,7 @@ function installPreviewFetch() {
 installPreviewFetch();
 localStorage.setItem('boundaries_camera_session', JSON.stringify({
   token: 'preview.token',
-  expiresAt: Date.now() + 60 * 60 * 1000,
+  expiresAt: Date.now() + 30 * 24 * 60 * 60 * 1000,
   email: 'preview@boundariescoffee.com',
 }));
 
