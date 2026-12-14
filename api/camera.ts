@@ -1,12 +1,17 @@
 /**
  * Authenticated proxy for store cameras.
  *
+ * GET  /api/camera?mode=list
  * GET  /api/camera?id=little-elm-entry&mode=snapshot
  * GET  /api/camera?id=little-elm-entry&mode=stream
  * POST /api/camera   { email, password }  → BrewShift camera session
  *
- * The browser never sees the upstream host. Ids come from utils/cameraTiles.ts.
- * The upstream status field is ignored (it reports offline while the feed works).
+ * The browser never sees the upstream host. mode=list reads GET /api/cameras
+ * and returns allowlisted tiles (cached about 60s). Snapshot and stream ids
+ * must match the prefix allowlist in utils/cameraTiles.ts. An arbitrary id
+ * is never forwarded. The upstream status field is ignored (it reports
+ * offline while the feed works). A stream 503 (viewer cap) is passed through
+ * so the tile can fall back to snapshots.
  *
  * Auth, first match:
  *   1. Authorization: Bearer <Firebase ID token>
@@ -41,8 +46,11 @@
 import { createHash } from 'node:crypto';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { mergeUserRecords, type UserRecord } from '../utils/userRecords.js';
-import { cameraTileById } from '../utils/cameraTiles.js';
+import { allowedCameraById, type CameraTile } from '../utils/cameraTiles.js';
 import {
+  CAMERA_LIST_CACHE_MS,
+  LIST_TIMEOUT_MS,
+  MAX_CAMERA_LIST_BYTES,
   MAX_SNAPSHOT_BYTES,
   ROLE_CACHE_MS,
   SNAPSHOT_TIMEOUT_MS,
@@ -50,6 +58,7 @@ import {
 } from '../utils/cameraTiming.js';
 import {
   bearerKind,
+  camerasFromUpstream,
   firstQuery,
   headerValue,
   loginCameraUser,
@@ -58,6 +67,7 @@ import {
   signCameraSession,
   upstreamAuthHeaders,
   upstreamCameraUrl,
+  upstreamCamerasUrl,
   userByEmail,
   verifyCameraSession,
   type CameraAccess,
@@ -311,6 +321,10 @@ async function proxyStream(id: string, deps: CameraDeps): Promise<CameraResult> 
     return json(502, 'camera offline');
   }
   if (response.status >= 300 && response.status < 400) return json(502, 'camera offline');
+  if (response.status === 503) {
+    try { await response.body?.cancel(); } catch { /* already closed */ }
+    return json(503, 'camera busy');
+  }
   if (!response.ok || !response.body) {
     console.error('[camera] stream upstream status', response.status);
     return json(502, 'camera offline');
@@ -398,13 +412,76 @@ export async function handleCamera(
   if (access.ok === false) return json(access.status, access.error);
 
   const modeRaw = firstQuery(input.query.mode).toLowerCase() || 'snapshot';
-  const id = firstQuery(input.query.id);
+  if (modeRaw === 'list') return listCameras(deps);
   if (modeRaw !== 'snapshot' && modeRaw !== 'stream') return json(400, 'not found');
-  const tile = cameraTileById(id);
+  const tile = allowedCameraById(firstQuery(input.query.id));
   if (!tile) return json(404, 'not found');
 
   if (modeRaw === 'stream') return proxyStream(tile.id, deps);
   return proxySnapshot(tile.id, deps);
+}
+
+let cameraListCache: { at: number; origin: string; cameras: CameraTile[] } | null = null;
+
+export function clearCameraListCache(): void {
+  cameraListCache = null;
+}
+
+function listCacheHit(origin: string, now: number): CameraTile[] | null {
+  if (!cameraListCache || cameraListCache.origin !== origin) return null;
+  if (now < cameraListCache.at || now - cameraListCache.at >= CAMERA_LIST_CACHE_MS) return null;
+  return cameraListCache.cameras;
+}
+
+async function listCameras(deps: CameraDeps): Promise<CameraResult> {
+  const url = upstreamCamerasUrl(deps.env.baseUrl);
+  if (!url) return json(503, 'camera not configured');
+  const origin = new URL(url).origin;
+  const now = deps.now();
+  const cached = listCacheHit(origin, now);
+  if (cached) {
+    return { kind: 'json', status: 200, headers: { 'Cache-Control': 'private, max-age=60' }, body: { cameras: cached } };
+  }
+
+  const timeout = AbortSignal.timeout(LIST_TIMEOUT_MS);
+  const signal = deps.signal ? AbortSignal.any([deps.signal, timeout]) : timeout;
+  let response: Response;
+  try {
+    response = await deps.fetch(url, {
+      method: 'GET',
+      redirect: 'manual',
+      headers: upstreamHeaders(deps, 'application/json'),
+      signal,
+    });
+  } catch (error) {
+    console.error('[camera] list request failed', error instanceof Error ? error.name : 'unknown');
+    return json(502, 'camera offline');
+  }
+  if (response.status >= 300 && response.status < 400) return json(502, 'camera offline');
+  if (!response.ok) {
+    console.error('[camera] list upstream status', response.status);
+    return json(502, 'camera offline');
+  }
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes.length > MAX_CAMERA_LIST_BYTES) return json(502, 'camera offline');
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return json(502, 'camera offline');
+  }
+  const cameras = camerasFromUpstream(parsed);
+  if (!cameras.ok) {
+    console.error('[camera] list body was not a camera list');
+    return json(502, 'camera offline');
+  }
+  cameraListCache = { at: now, origin, cameras: cameras.cameras };
+  return {
+    kind: 'json',
+    status: 200,
+    headers: { 'Cache-Control': 'private, max-age=60' },
+    body: { cameras: cameras.cameras },
+  };
 }
 
 let directoryCache: { at: number; users: UserRecord[] } | null = null;
@@ -413,6 +490,7 @@ const firebaseIdentityCache = new Map<string, { at: number; identity: FirebaseId
 export function clearDirectoryCache(): void {
   directoryCache = null;
   firebaseIdentityCache.clear();
+  cameraListCache = null;
 }
 
 function tokenCacheKey(token: string): string {

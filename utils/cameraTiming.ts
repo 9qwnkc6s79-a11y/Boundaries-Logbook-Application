@@ -32,6 +32,15 @@ export const ROLE_CACHE_MS = 5 * 60 * 1000;
 export const MAX_SNAPSHOT_BYTES = 2_000_000;
 export const MAX_JPEG_BUFFER = 2_000_000;
 
+/** How long a warm function may reuse GET /api/cameras. */
+export const CAMERA_LIST_CACHE_MS = 60_000;
+
+/** Give up on the camera catalog before a snapshot would. */
+export const LIST_TIMEOUT_MS = 8_000;
+
+/** Upstream catalog bodies larger than this are not a camera list. */
+export const MAX_CAMERA_LIST_BYTES = 256_000;
+
 export function nextSnapshotDelay(elapsedMs: number, intervalMs = SNAPSHOT_INTERVAL_MS): number {
   if (!Number.isFinite(elapsedMs) || elapsedMs < 0) return intervalMs;
   return Math.max(0, intervalMs - elapsedMs);
