@@ -4,6 +4,7 @@
 
 import { pushMjpegChunk } from '../utils/mjpegFrames';
 import { LIVE_FIRST_FRAME_MS } from '../utils/cameraTiming';
+import { cameraTilesFromListBody, type CameraTile } from '../utils/cameraTiles';
 
 const STORAGE_KEY = 'boundaries_camera_session';
 
@@ -121,6 +122,21 @@ async function authedGet(url: string, signal: AbortSignal): Promise<Response | C
     if (signal.aborted) throw error;
     return { ok: false, status: 0, error: 'camera offline' };
   }
+}
+
+export async function fetchCameraList(
+  signal: AbortSignal,
+): Promise<{ ok: true; cameras: CameraTile[] } | CameraCallError> {
+  const response = await authedGet('/api/camera?mode=list', signal);
+  if (!(response instanceof Response)) return response;
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({} as { error?: string }));
+    return { ok: false, status: response.status, error: typeof body.error === 'string' ? body.error : 'camera offline' };
+  }
+  const body = await response.json().catch(() => null);
+  const cameras = cameraTilesFromListBody(body);
+  if (!cameras) return { ok: false, status: 502, error: 'camera offline' };
+  return { ok: true, cameras };
 }
 
 export async function fetchCameraSnapshot(

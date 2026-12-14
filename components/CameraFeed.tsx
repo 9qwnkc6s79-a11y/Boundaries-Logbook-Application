@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, RefreshCw, Video } from 'lucide-react';
 import { User, UserRole } from '../types';
-import { cameraTilesForStore, roleCanViewCamera, type CameraTile } from '../utils/cameraTiles';
+import { camerasToShow, roleCanViewCamera, type CameraTile } from '../utils/cameraTiles';
 import { LIVE_RECONNECT_MIN_MS, LIVE_WINDOW_MS, nextSnapshotDelay } from '../utils/cameraTiming';
 import {
   cameraErrorMessage,
   consumeCameraStream,
+  fetchCameraList,
   fetchCameraSnapshot,
   mintCameraSession,
   type CameraCallError,
@@ -71,6 +72,7 @@ const CameraTileView: React.FC<{
   const [unlocking, setUnlocking] = useState(false);
   const [unlockError, setUnlockError] = useState('');
   const [attempt, setAttempt] = useState(0);
+  const [liveNote, setLiveNote] = useState<string | null>(null);
   const srcRef = useRef<string | null>(null);
   const liveAbort = useRef<AbortController | null>(null);
   const stopRequested = useRef(false);
@@ -195,6 +197,13 @@ const CameraTileView: React.FC<{
             setMode('snapshot');
             return;
           }
+          if (status === 503) {
+            setLiveNote(outcome.error === 'camera busy' ? 'Live view is full. Showing snapshots.' : null);
+            setDetail(null);
+            setPhase(srcRef.current ? 'ready' : 'loading');
+            setMode('snapshot');
+            return;
+          }
           setDetail('Live stopped. Showing snapshots.');
           setPhase('offline');
           setMode('snapshot');
@@ -237,6 +246,7 @@ const CameraTileView: React.FC<{
     stopRequested.current = false;
     setNow(started);
     setDetail(null);
+    setLiveNote(null);
     setLiveUntil(started + LIVE_WINDOW_MS);
     setMode('live');
   };
@@ -272,10 +282,10 @@ const CameraTileView: React.FC<{
 
   return (
     <div className="rounded-xl overflow-hidden border border-neutral-200 bg-black" data-testid="store-camera-tile">
-      <div className="flex items-center justify-between gap-3 px-3 py-2 bg-neutral-900">
+      <div className="flex items-center justify-between gap-2 px-2.5 sm:px-3 py-2 bg-neutral-900">
         <span className="text-[10px] font-black uppercase tracking-widest text-white flex items-center gap-2 min-w-0">
           <span className={`w-2 h-2 rounded-full shrink-0 ${mode === 'live' ? 'bg-red-500 animate-pulse' : 'bg-neutral-500'}`} />
-          <span className="truncate">{camera.name}</span>
+          <span className="truncate text-[9px] leading-none tracking-normal sm:text-[10px] sm:tracking-wide">{camera.name}</span>
         </span>
         <div className="flex items-center gap-2 shrink-0">
           <span className="text-[9px] font-bold uppercase tracking-widest text-neutral-400" aria-live="polite">{statusLabel}</span>
@@ -329,6 +339,7 @@ const CameraTileView: React.FC<{
               onClick={() => {
                 setPhase('loading');
                 setDetail(null);
+                setLiveNote(null);
                 setMode('snapshot');
                 setAttempt(value => value + 1);
               }}
@@ -369,6 +380,7 @@ const CameraTileView: React.FC<{
           ? 'Live stops after 3 minutes so the store connection is not held open.'
           : 'Stills refresh as each one finishes. Go live only when you need motion.'}
         {detail && mode === 'live' ? ` ${detail}` : ''}
+        {liveNote && mode === 'snapshot' ? ` ${liveNote}` : ''}
       </p>
     </div>
   );
@@ -376,8 +388,31 @@ const CameraTileView: React.FC<{
 
 const CameraSection: React.FC<CameraSectionProps> = ({ currentStoreId, currentUser }) => {
   const [retryToken, setRetryToken] = useState(0);
-  const tiles = cameraTilesForStore(currentStoreId);
-  if (!currentUser || !roleCanViewCamera(currentUser.role) || tiles.length === 0) return null;
+  const [listed, setListed] = useState<CameraTile[] | null>(null);
+  const canView = !!currentUser && roleCanViewCamera(currentUser.role);
+  const tiles = camerasToShow(currentStoreId, listed);
+
+  useEffect(() => {
+    if (!canView) return;
+    let cancelled = false;
+    const controller = new AbortController();
+    const load = async () => {
+      try {
+        const result = await fetchCameraList(controller.signal);
+        if (cancelled) return;
+        setListed(result.ok ? result.cameras : null);
+      } catch {
+        if (!cancelled) setListed(null);
+      }
+    };
+    void load();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [canView, currentStoreId, retryToken]);
+
+  if (!currentUser || !canView || tiles.length === 0) return null;
 
   return (
     <section className="bg-white p-4 md:p-6 rounded-xl border border-neutral-100 shadow-sm" aria-label="Store cameras">

@@ -4,8 +4,16 @@
  */
 import { readFileSync } from 'node:fs';
 import { hashPassword } from '../utils/passwordUtils.ts';
-import { cameraTileById, cameraTilesForStore, roleCanViewCamera } from '../utils/cameraTiles.ts';
 import {
+  allowedCameraById,
+  cameraTileById,
+  cameraTilesForStore,
+  cameraTilesFromListBody,
+  camerasToShow,
+  roleCanViewCamera,
+} from '../utils/cameraTiles.ts';
+import {
+  CAMERA_LIST_CACHE_MS,
   FUNCTION_MAX_DURATION_SEC,
   LIVE_WINDOW_MS,
   MAX_SNAPSHOT_BYTES,
@@ -18,14 +26,17 @@ import { pushMjpegChunk, takeJpegs } from '../utils/mjpegFrames.ts';
 import {
   bearerKind,
   cameraApiBase,
+  camerasFromUpstream,
   loginCameraUser,
   resolvePrincipal,
   signCameraSession,
   upstreamAuthHeaders,
   upstreamCameraUrl,
+  upstreamCamerasUrl,
   verifyCameraSession,
 } from '../utils/cameraFeed.ts';
 import {
+  clearCameraListCache,
   handleCamera,
   identityFromLookup,
   usersFromArrayDocument,
@@ -91,10 +102,23 @@ async function main() {
   assert(roleCanViewCamera('MANAGER') && roleCanViewCamera('ADMIN'), 'managers and admins can view');
   assert(!roleCanViewCamera('TRAINER') && !roleCanViewCamera('TRAINEE') && !roleCanViewCamera(undefined), 'staff cannot view');
 
-  assert(cameraTilesForStore('store-elm').map(c => c.id).join() === 'little-elm-entry', 'little elm tile');
+  assert(
+    cameraTilesForStore('store-elm').map(c => c.id).join() === 'little-elm-entry,little-elm-handoff',
+    'little elm fallback tiles',
+  );
+  assert(cameraTileById('little-elm-handoff')?.name === 'Little Elm Handoff Window', 'handoff label');
   assert(cameraTilesForStore('store-prosper').length === 0, 'prosper has no camera yet');
   assert(cameraTileById('../little-elm-entry') === null, 'path tricks are not ids');
   assert(cameraTileById('little-elm-entry')?.storeId === 'store-elm', 'known id');
+  assert(cameraTileById('little-elm-patio') === null, 'static catalog does not invent cameras');
+  assert(allowedCameraById('little-elm-entry')?.storeId === 'store-elm', 'entry is allowlisted');
+  assert(allowedCameraById('little-elm-handoff')?.name === 'Little Elm Handoff Window', 'handoff is allowlisted');
+  assert(allowedCameraById('little-elm-patio')?.storeId === 'store-elm', 'new little elm camera is allowlisted');
+  assert(allowedCameraById('little-elm-patio')?.name === 'Little Elm Patio', 'unknown allowed id gets a label');
+  assert(allowedCameraById('little-elm-') === null, 'bare prefix is not an id');
+  assert(allowedCameraById('prosper-entry') === null, 'other prefixes are refused');
+  assert(allowedCameraById('../little-elm-entry') === null, 'path tricks fail the allowlist');
+  assert(allowedCameraById('little-elm-entry/../x') === null, 'slashes are not ids');
 
   assert(SNAPSHOT_INTERVAL_MS >= 2000 && SNAPSHOT_INTERVAL_MS <= 3000, 'snapshot pace is 2–3s');
   assert(nextSnapshotDelay(1000) === SNAPSHOT_INTERVAL_MS - 1000, 'wait out the rest of the interval');
@@ -116,8 +140,20 @@ async function main() {
     upstreamCameraUrl(BASE, 'little-elm-entry', 'stream') === `${BASE}/api/camera/stream/little-elm-entry`,
     'stream url',
   );
+  assert(
+    upstreamCameraUrl(BASE, 'little-elm-handoff', 'snapshot') === `${BASE}/api/camera/snapshot/little-elm-handoff`,
+    'handoff snapshot url',
+  );
+  assert(
+    upstreamCameraUrl(BASE, 'little-elm-patio', 'stream') === `${BASE}/api/camera/stream/little-elm-patio`,
+    'prefix allowlist builds a stream url',
+  );
   assert(upstreamCameraUrl(BASE, 'not-a-camera', 'snapshot') === null, 'unknown id has no upstream');
+  assert(upstreamCameraUrl(BASE, 'prosper-entry', 'snapshot') === null, 'other store prefix has no upstream');
   assert(upstreamCameraUrl(undefined, 'little-elm-entry', 'snapshot') === null, 'missing base is not configured');
+  assert(upstreamCamerasUrl(BASE) === `${BASE}/api/cameras`, 'catalog url');
+  assert(upstreamCamerasUrl('http://cameras.example.com') === null, 'catalog rejects http');
+  assert(CAMERA_LIST_CACHE_MS === 60_000, 'camera list cache is about a minute');
 
   assert(Object.keys(upstreamAuthHeaders({ token: '' })).length === 0, 'no token means no upstream auth header');
   assert(upstreamAuthHeaders({ token: '  ' }).Authorization === undefined, 'blank token is unset');
@@ -397,6 +433,199 @@ async function main() {
   }));
   assert(firebaseBad.kind === 'json' && firebaseBad.status === 401, 'rejected firebase token is 401');
 
+  const catalog = camerasFromUpstream({
+    cameras: [
+      { id: 'little-elm-entry', name: 'Entry Lane', status: 'offline' },
+      { id: 'little-elm-handoff', name: 'https://cameras.example.com/secret', status: 'online' },
+      { id: 'not-a-camera', name: 'Nope', status: 'online' },
+      { cameraId: 'little-elm-patio', label: 'Patio', status: { state: 'weird' } },
+      { id: 'little-elm-entry', name: 'Duplicate', status: 'online' },
+    ],
+  });
+  assert(catalog.ok, 'wrapped cameras array is a list');
+  if (catalog.ok) {
+    assert(catalog.cameras.map(c => c.id).join() === 'little-elm-entry,little-elm-handoff,little-elm-patio', 'bad ids dropped, order kept');
+    assert(catalog.cameras[0]?.name === 'Entry Lane', 'service name is used when it is safe');
+    assert(catalog.cameras[1]?.name === 'Little Elm Handoff Window', 'url names fall back to the static label');
+    assert(catalog.cameras[2]?.name === 'Patio', 'label is a name');
+    assert(!JSON.stringify(catalog.cameras).includes('cameras.example.com'), 'catalog does not keep an upstream url');
+    assert(!JSON.stringify(catalog.cameras).includes('offline'), 'status is not a gate and is not forwarded');
+  }
+  const bare = camerasFromUpstream(['little-elm-handoff', 'nope']);
+  assert(bare.ok && bare.cameras.map(c => c.id).join() === 'little-elm-handoff', 'bare id array');
+  const nested = camerasFromUpstream({ data: { cameras: [{ slug: 'little-elm-entry', title: 'Front Door' }] } });
+  assert(nested.ok && nested.cameras[0]?.name === 'Front Door', 'nested data.cameras uses slug and title');
+  const mapped = camerasFromUpstream({
+    'little-elm-entry': { name: 'Drive Thru', status: 'offline' },
+    'little-elm-handoff': { name: 'Handoff', status: 'online' },
+    'other-cam': { name: 'Other' },
+  });
+  assert(mapped.ok && mapped.cameras.map(c => c.id).join() === 'little-elm-entry,little-elm-handoff', 'id map keeps allowlisted cameras');
+  const dataList = camerasFromUpstream({ data: [{ id: 'little-elm-handoff', name: 'Window' }] });
+  assert(dataList.ok && dataList.cameras[0]?.name === 'Window', 'data array is a list');
+  assert(camerasFromUpstream({ ok: true }).ok === false, 'unrecognized body is not an empty catalog');
+  assert(camerasFromUpstream({ cameras: [{ name: 'nameless', status: 'online' }] }).ok === false, 'entries without ids are not a catalog');
+  assert(camerasFromUpstream({ cameras: [] }).ok === true, 'an empty catalog is still a catalog');
+
+  const shownFallback = camerasToShow('store-elm', null).map(c => c.id).join();
+  assert(shownFallback === 'little-elm-entry,little-elm-handoff', 'failed list falls back to static tiles');
+  assert(camerasToShow('store-elm', []).length === 0, 'a successful empty list does not invent tiles');
+  assert(
+    camerasToShow('store-prosper', [{ id: 'little-elm-entry', storeId: 'store-prosper', name: 'Spoofed' }]).length === 0,
+    'store id on the tile cannot move a camera',
+  );
+  const fromProxy = cameraTilesFromListBody({
+    cameras: [
+      { id: 'little-elm-patio', name: 'Side Patio', storeId: 'store-prosper' },
+      { id: 'not-real', name: 'Nope' },
+    ],
+  });
+  assert(fromProxy?.map(c => `${c.id}:${c.storeId}`).join() === 'little-elm-patio:store-elm', 'proxy list rechecks the allowlist');
+  assert(cameraTilesFromListBody({ error: 'camera offline' }) === null, 'an error body is not a list');
+
+  clearCameraListCache();
+  let listNow = NOW;
+  let listCalls = 0;
+  const listFetch: CameraDeps['fetch'] = async (input, init) => {
+    listCalls += 1;
+    assert(String(input) === `${BASE}/api/cameras`, 'list calls the catalog path');
+    assert(init?.redirect === 'manual', 'catalog redirects are not followed');
+    const headers = init?.headers as Record<string, string>;
+    assert(headers.Authorization === 'Bearer upstream-secret', 'catalog sends the bearer token');
+    assert(headers.Accept === 'application/json', 'catalog asks for json');
+    return new Response(JSON.stringify({
+      cameras: [
+        { id: 'little-elm-entry', name: 'Entry Lane', status: 'offline' },
+        { id: 'little-elm-handoff', name: 'Handoff Window', status: 'online' },
+        { id: '../little-elm-entry', name: 'Trick' },
+        { id: 'prosper-entry', name: 'Prosper' },
+      ],
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  const listDeps = () => deps({
+    now: () => listNow,
+    env: { baseUrl: BASE, token: 'upstream-secret', sessionSecret: SECRET },
+    loadDirectory: async () => directory,
+    fetch: listFetch,
+  });
+  const listed = await handleCamera({
+    method: 'GET',
+    query: { mode: 'list' },
+    authorization: `Bearer ${token}`,
+  }, listDeps());
+  assert(listed.kind === 'json' && listed.status === 200, 'manager can list cameras');
+  if (listed.kind === 'json') {
+    const cameras = listed.body.cameras as { id: string; name: string; storeId: string }[];
+    assert(cameras.map(c => c.id).join() === 'little-elm-entry,little-elm-handoff', 'list is the allowlisted pair');
+    assert(cameras[0]?.name === 'Entry Lane' && cameras[0]?.storeId === 'store-elm', 'list keeps the service name and store');
+    assert(cameras.every(c => c.storeId === 'store-elm'), 'every listed camera belongs to its prefix store');
+    assert(!JSON.stringify(listed.body).includes(BASE), 'list response does not leak the upstream host');
+  }
+  const catalogFetches = () => listCalls;
+  assert(catalogFetches() === 1, 'one catalog fetch');
+  const listedAgain = await handleCamera({
+    method: 'GET',
+    query: { mode: 'list' },
+    authorization: `Bearer ${token}`,
+  }, listDeps());
+  assert(listedAgain.kind === 'json' && listedAgain.status === 200, 'cached list still answers');
+  assert(catalogFetches() === 1, 'a second list within a minute does not call upstream');
+  listNow = NOW + CAMERA_LIST_CACHE_MS;
+  const listedLater = await handleCamera({
+    method: 'GET',
+    query: { mode: 'list' },
+    authorization: `Bearer ${token}`,
+  }, listDeps());
+  assert(listedLater.kind === 'json' && listedLater.status === 200, 'list refreshes after the cache window');
+  assert(catalogFetches() === 2, 'the catalog is fetched again after a minute');
+
+  const listDenied = deps({ loadDirectory: async () => directory, fetch: listFetch });
+  const traineeList = await signCameraSession({ sub: 'u-bar', email: 'bar@boundariescoffee.com', role: 'MANAGER' }, SECRET, NOW);
+  const forbiddenList = await handleCamera({
+    method: 'GET',
+    query: { mode: 'list' },
+    authorization: `Bearer ${traineeList.token}`,
+  }, listDenied);
+  assert(forbiddenList.kind === 'json' && forbiddenList.status === 403, 'list uses the same role gate');
+  assert(listDenied.calls.length === 0, 'forbidden list does not call upstream');
+  const anonymousList = await handleCamera({ method: 'GET', query: { mode: 'list' } }, deps());
+  assert(anonymousList.kind === 'json' && anonymousList.status === 401, 'list requires a bearer');
+
+  clearCameraListCache();
+  let brokenCalls = 0;
+  const brokenList = await handleCamera({
+    method: 'GET',
+    query: { mode: 'list' },
+    authorization: `Bearer ${token}`,
+  }, deps({
+    loadDirectory: async () => directory,
+    fetch: async () => {
+      brokenCalls += 1;
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } });
+    },
+  }));
+  assert(brokenList.kind === 'json' && brokenList.status === 502, 'unrecognized catalog is an error so the tile can fall back');
+  const brokenAgain = await handleCamera({
+    method: 'GET',
+    query: { mode: 'list' },
+    authorization: `Bearer ${token}`,
+  }, deps({
+    loadDirectory: async () => directory,
+    fetch: async () => {
+      brokenCalls += 1;
+      return new Response('nope', { status: 500, headers: { 'content-type': 'text/plain' } });
+    },
+  }));
+  assert(brokenAgain.kind === 'json' && brokenAgain.status === 502 && brokenCalls === 2, 'a failed catalog is not cached');
+
+  const listUnconfigured = await handleCamera({
+    method: 'GET',
+    query: { mode: 'list' },
+    authorization: `Bearer ${token}`,
+  }, deps({
+    env: { baseUrl: '', sessionSecret: SECRET },
+    loadDirectory: async () => directory,
+  }));
+  assert(listUnconfigured.kind === 'json' && listUnconfigured.status === 503, 'list without a base url is 503');
+
+  const patio = await handleCamera({
+    method: 'GET',
+    query: { id: 'little-elm-patio', mode: 'snapshot' },
+    authorization: `Bearer ${token}`,
+  }, deps({
+    loadDirectory: async () => directory,
+    fetch: async input => {
+      assert(String(input) === `${BASE}/api/camera/snapshot/little-elm-patio`, 'allowlisted id is forwarded');
+      return new Response(jpegBytes(), { status: 200, headers: { 'content-type': 'image/jpeg' } });
+    },
+  }));
+  assert(patio.kind === 'jpeg', 'a new little elm camera can be snapshotted');
+
+  const otherStore = deps({ loadDirectory: async () => directory });
+  const refused = await handleCamera({
+    method: 'GET',
+    query: { id: 'prosper-entry', mode: 'snapshot' },
+    authorization: `Bearer ${token}`,
+  }, otherStore);
+  assert(refused.kind === 'json' && refused.status === 404, 'an id outside the prefix allowlist is 404');
+  assert(otherStore.calls.length === 0, 'refused ids are not forwarded');
+
+  const busy = await handleCamera({
+    method: 'GET',
+    query: { id: 'little-elm-handoff', mode: 'stream' },
+    authorization: `Bearer ${token}`,
+  }, deps({
+    loadDirectory: async () => directory,
+    fetch: async input => {
+      assert(String(input) === `${BASE}/api/camera/stream/little-elm-handoff`, 'handoff live uses the stream path');
+      return new Response('busy', { status: 503, headers: { 'content-type': 'text/plain' } });
+    },
+  }));
+  assert(busy.kind === 'json' && busy.status === 503 && busy.body.error === 'camera busy', 'stream 503 stays 503 so the tile can fall back');
+  assert(!JSON.stringify(busy.kind === 'json' ? busy.body : {}).includes(BASE), 'busy response does not leak the upstream url');
+
+  clearCameraListCache();
+
   const clientFiles = [
     'components/CameraFeed.tsx',
     'components/CameraTilePreview.tsx',
@@ -417,6 +646,12 @@ async function main() {
   const server = readFileSync('api/camera.ts', 'utf8');
   assert(!server.includes('/api/camera/frames'), 'server does not call the frames route');
   assert(!server.includes("status === 'offline'") && !server.includes('status == "offline"'), 'upstream status is not a gate');
+  assert(server.includes('/api/cameras'), 'list reads the upstream catalog');
+  assert(server.includes('camera busy'), 'stream viewer cap is a distinct response');
+  const feed = readFileSync('components/CameraFeed.tsx', 'utf8');
+  assert(feed.includes('fetchCameraList'), 'the tile loads cameras from the proxy');
+  assert(feed.includes('camerasToShow'), 'a failed list falls back in the tile');
+  assert(feed.includes('camera busy'), 'a busy stream falls back to snapshots');
 
   console.log('camera feed checks passed');
 }

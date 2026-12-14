@@ -5,7 +5,7 @@
  */
 
 import { verifyPassword } from './passwordUtils.js';
-import { cameraTileById, roleCanViewCamera } from './cameraTiles.js';
+import { allowedCameraById, cleanCameraName, roleCanViewCamera, type CameraTile } from './cameraTiles.js';
 import { SESSION_TTL_MS } from './cameraTiming.js';
 import type { UserRecord } from './userRecords.js';
 
@@ -84,9 +84,132 @@ export function upstreamCameraUrl(
   mode: 'snapshot' | 'stream',
 ): string | null {
   const base = cameraApiBase(baseRaw);
-  const tile = cameraTileById(id);
+  const tile = allowedCameraById(id);
   if (!base || !tile) return null;
   return `${base}${upstreamCameraPath(tile.id, mode)}`;
+}
+
+export function upstreamCamerasUrl(baseRaw: string | undefined): string | null {
+  const base = cameraApiBase(baseRaw);
+  if (!base) return null;
+  return `${base}/api/cameras`;
+}
+
+const LIST_KEYS = ['cameras', 'items', 'results', 'data'] as const;
+const NEST_KEYS = ['data', 'result', 'payload', 'cameras'] as const;
+const ID_KEYS = ['id', 'cameraId', 'camera_id', 'slug', 'key'] as const;
+const NAME_KEYS = ['name', 'label', 'title'] as const;
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  return value as Record<string, unknown>;
+}
+
+function pickString(record: Record<string, unknown>, keys: readonly string[]): string {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return '';
+}
+
+/**
+ * A map keyed by camera id, or whose values carry an id field.
+ * Mixed in other stores: disallowed ids are dropped later, not here.
+ * Returns null when the object is not a camera map (so `{ data: { cameras: [] } }`
+ * still falls through to the nested list).
+ */
+function asCameraMap(value: unknown): unknown[] | null {
+  const record = asRecord(value);
+  if (!record) return null;
+  const keys = Object.keys(record);
+  if (keys.length === 0) return [];
+  const entries: { key: string; inner: Record<string, unknown> }[] = [];
+  for (const key of keys) {
+    if (record[key] == null) {
+      entries.push({ key, inner: {} });
+      continue;
+    }
+    const inner = asRecord(record[key]);
+    if (!inner) return null;
+    entries.push({ key, inner });
+  }
+  const looksLikeCameras = entries.some(entry => {
+    const id = pickString(entry.inner, ID_KEYS) || entry.key;
+    return id.trim().length > 0 && (allowedCameraById(id) !== null || pickString(entry.inner, ID_KEYS).length > 0);
+  });
+  if (!looksLikeCameras) return null;
+  return entries.map(entry => {
+    const id = pickString(entry.inner, ID_KEYS) || entry.key;
+    return { ...entry.inner, id };
+  });
+}
+
+/**
+ * Find the camera array without assuming one wrapper.
+ * Accepts a bare array, `{ cameras|items|results|data: [] }`, a nested
+ * `data.cameras` list, or a map keyed by camera id. Returns null when no
+ * list shape is present (so the caller can fall back instead of showing nothing).
+ */
+export function extractCameraArray(body: unknown): unknown[] | null {
+  if (Array.isArray(body)) return body;
+  const record = asRecord(body);
+  if (!record) return null;
+  for (const key of LIST_KEYS) {
+    if (Array.isArray(record[key])) return record[key] as unknown[];
+    const mapped = asCameraMap(record[key]);
+    if (mapped) return mapped;
+  }
+  for (const key of NEST_KEYS) {
+    const nested = asRecord(record[key]);
+    if (!nested) continue;
+    for (const inner of ['cameras', 'items', 'results'] as const) {
+      if (Array.isArray(nested[inner])) return nested[inner] as unknown[];
+      const mapped = asCameraMap(nested[inner]);
+      if (mapped) return mapped;
+    }
+  }
+  return asCameraMap(body);
+}
+
+function tileFromUnknown(item: unknown): { tile: CameraTile | null; sawId: boolean } {
+  if (typeof item === 'string') {
+    return { tile: allowedCameraById(item), sawId: item.trim().length > 0 };
+  }
+  const record = asRecord(item);
+  if (!record) return { tile: null, sawId: false };
+  const id = pickString(record, ID_KEYS);
+  if (!id) return { tile: null, sawId: false };
+  const allowed = allowedCameraById(id);
+  if (!allowed) return { tile: null, sawId: true };
+  const name = cleanCameraName(pickString(record, NAME_KEYS));
+  return {
+    tile: { id: allowed.id, storeId: allowed.storeId, name: name || allowed.name },
+    sawId: true,
+  };
+}
+
+/**
+ * Turn an upstream `/api/cameras` body into allowlisted tiles.
+ * `status` and any other extra fields are ignored: the service has reported
+ * offline while the feed still worked. An unrecognized body is `{ ok: false }`
+ * so the tile can fall back to CAMERA_TILES.
+ */
+export function camerasFromUpstream(body: unknown): { ok: true; cameras: CameraTile[] } | { ok: false } {
+  const list = extractCameraArray(body);
+  if (!list) return { ok: false };
+  const cameras: CameraTile[] = [];
+  const seen = new Set<string>();
+  let sawId = false;
+  for (const item of list) {
+    const parsed = tileFromUnknown(item);
+    if (parsed.sawId) sawId = true;
+    if (!parsed.tile || seen.has(parsed.tile.id)) continue;
+    seen.add(parsed.tile.id);
+    cameras.push(parsed.tile);
+  }
+  if (list.length > 0 && !sawId) return { ok: false };
+  return { ok: true, cameras };
 }
 
 /**

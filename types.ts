@@ -66,7 +66,7 @@ export interface Organization {
   plan?: string;           // 'starter' | 'pro' | 'scale'
   /**
    * Legacy pasted camera URLs. The drive-thru tile does not read this.
-   * Cameras are utils/cameraTiles.ts plus the /api/camera proxy.
+   * Cameras come from GET /api/camera?mode=list, with utils/cameraTiles.ts as the fallback.
    */
   cameras?: CameraFeedConfig[];
 }
