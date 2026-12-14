@@ -222,6 +222,11 @@ async function authedGet(url: string, signal: AbortSignal): Promise<Response | C
   return last;
 }
 
+/** GET a BrewShift API with the same bearer the camera tiles use. */
+export function fetchWithCameraAuth(url: string, signal: AbortSignal): Promise<Response | CameraCallError> {
+  return authedGet(url, signal);
+}
+
 export async function fetchCameraList(
   signal: AbortSignal,
 ): Promise<{ ok: true; cameras: CameraTile[] } | CameraCallError> {

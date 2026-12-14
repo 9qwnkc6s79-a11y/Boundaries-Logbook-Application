@@ -2,6 +2,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
+import { driveThruFixturePreviewAllowed } from './utils/driveThruStores';
 import './index.css';
 
 // Service Worker registration disabled to prevent cross-origin errors in preview environments.
@@ -28,9 +29,19 @@ if (!rootElement) {
 const root = ReactDOM.createRoot(rootElement);
 
 async function boot() {
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('driveThruFixture') === '1' && driveThruFixturePreviewAllowed(window.location.hostname)) {
+    const { DriveThruFixturePreview } = await import('./components/DriveThruFixturePreview');
+    root.render(
+      <React.StrictMode>
+        <DriveThruFixturePreview />
+      </React.StrictMode>
+    );
+    return;
+  }
   // import.meta.env.DEV is replaced at build time so the preview chunk is omitted from production.
   const preview = import.meta.env.DEV
-    && new URLSearchParams(window.location.search).get('cameraTile') === '1';
+    && params.get('cameraTile') === '1';
   if (preview) {
     const { CameraTilePreview } = await import('./components/CameraTilePreview');
     root.render(

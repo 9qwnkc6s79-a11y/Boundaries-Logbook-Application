@@ -17,6 +17,8 @@ import { detectLeaders, calculateTimelinessScore, calculateTurnTimeScore, calcul
 import { syncOrderAttributions } from '../utils/orderAttribution';
 import TeamManagement from './TeamManagement';
 import CameraSection from './CameraFeed';
+import DriveThruCars from './DriveThruCars';
+import { roleCanViewCamera } from '../utils/cameraTiles';
 import WeeklyReport from './WeeklyReport';
 import NotificationBanner from './NotificationBanner';
 import { checkLateSubmissions, checkHighTurnTime, getTodayDate } from '../services/notificationTriggers';
@@ -1818,6 +1820,10 @@ const ManagerHub: React.FC<ManagerHubProps> = ({
               currentStoreId={currentStoreId}
               currentUser={currentUser}
             />
+
+            {currentUser && roleCanViewCamera(currentUser.role) && (
+              <DriveThruCars storeId={currentStoreId} user={currentUser} />
+            )}
 
             {/* Team Leader Leaderboard */}
             <section className="bg-white p-4 md:p-6 rounded-xl border border-neutral-100 shadow-sm">
