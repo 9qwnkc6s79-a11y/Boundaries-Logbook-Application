@@ -2,6 +2,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
+import { HideSalesProvider } from './utils/hideSalesContext';
 import { driveThruFixturePreviewAllowed } from './utils/driveThruStores';
 import './index.css';
 
@@ -28,34 +29,35 @@ if (!rootElement) {
 
 const root = ReactDOM.createRoot(rootElement);
 
+function renderApp(node: React.ReactNode) {
+  root.render(
+    <React.StrictMode>
+      <HideSalesProvider>{node}</HideSalesProvider>
+    </React.StrictMode>
+  );
+}
+
 async function boot() {
   const params = new URLSearchParams(window.location.search);
   if (params.get('driveThruFixture') === '1' && driveThruFixturePreviewAllowed(window.location.hostname)) {
     const { DriveThruFixturePreview } = await import('./components/DriveThruFixturePreview');
-    root.render(
-      <React.StrictMode>
-        <DriveThruFixturePreview />
-      </React.StrictMode>
-    );
+    renderApp(<DriveThruFixturePreview />);
     return;
   }
-  // import.meta.env.DEV is replaced at build time so the preview chunk is omitted from production.
+  // import.meta.env.DEV is replaced at build time so these preview chunks are omitted from production.
+  if (import.meta.env.DEV && params.get('hideSalesFixture') === '1') {
+    const { default: HideSalesFixture } = await import('./components/HideSalesFixture');
+    renderApp(<HideSalesFixture />);
+    return;
+  }
   const preview = import.meta.env.DEV
     && params.get('cameraTile') === '1';
   if (preview) {
     const { CameraTilePreview } = await import('./components/CameraTilePreview');
-    root.render(
-      <React.StrictMode>
-        <CameraTilePreview />
-      </React.StrictMode>
-    );
+    renderApp(<CameraTilePreview />);
     return;
   }
-  root.render(
-    <React.StrictMode>
-      <App />
-    </React.StrictMode>
-  );
+  renderApp(<App />);
 }
 
 void boot();

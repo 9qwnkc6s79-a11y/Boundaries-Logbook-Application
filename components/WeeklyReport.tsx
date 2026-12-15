@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { FileDown, FileText, Loader2, X } from 'lucide-react';
 import { ChecklistSubmission, ChecklistTemplate, User } from '../types';
 import { sortChecklistsByStoreDay } from '../utils/checklistOrder';
+import { formatSalesAmount } from '../utils/hideSales';
+import { useHideSales } from '../utils/hideSalesContext';
 
 interface WeeklyReportProps {
   currentStoreId: string;
@@ -77,6 +79,7 @@ const WeeklyReport: React.FC<WeeklyReportProps> = ({ currentStoreId, storeName, 
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
+  const { hidden: hideSales } = useHideSales();
 
   const generateReport = async () => {
     setGenerating(true);
@@ -107,9 +110,9 @@ const WeeklyReport: React.FC<WeeklyReportProps> = ({ currentStoreId, storeName, 
       const weekAvgCheck = weekOrders > 0 ? weekSales / weekOrders : undefined;
 
       lines.push(row('WEEKLY SALES SUMMARY'));
-      lines.push(row('Total Net Sales', weekSales ? `$${weekSales.toFixed(2)}` : 'N/A'));
+      lines.push(row('Total Net Sales', weekSales ? formatSalesAmount(weekSales, hideSales, 'cents') : 'N/A'));
       lines.push(row('Total Orders', weekOrders || 'N/A'));
-      lines.push(row('Average Check', weekAvgCheck !== undefined ? `$${weekAvgCheck.toFixed(2)}` : 'N/A'));
+      lines.push(row('Average Check', weekAvgCheck !== undefined ? formatSalesAmount(weekAvgCheck, hideSales, 'cents') : 'N/A'));
       lines.push(row('Average Turn Time', weekAvgTurn !== undefined ? `${weekAvgTurn.toFixed(2)} min` : 'N/A'));
       if (okDays.length < 7) {
         lines.push(row('Note', `Sales data unavailable for ${7 - okDays.length} day(s)`));
@@ -125,9 +128,9 @@ const WeeklyReport: React.FC<WeeklyReportProps> = ({ currentStoreId, storeName, 
         } else {
           lines.push(row(
             d.date,
-            d.totalSales !== undefined ? `$${d.totalSales.toFixed(2)}` : 'N/A',
+            d.totalSales !== undefined ? formatSalesAmount(d.totalSales, hideSales, 'cents') : 'N/A',
             d.totalOrders ?? 'N/A',
-            d.averageCheck !== undefined ? `$${d.averageCheck.toFixed(2)}` : 'N/A',
+            d.averageCheck !== undefined ? formatSalesAmount(d.averageCheck, hideSales, 'cents') : 'N/A',
             d.averageTurnTime !== undefined ? d.averageTurnTime.toFixed(2) : 'N/A'
           ));
         }
@@ -239,6 +242,11 @@ const WeeklyReport: React.FC<WeeklyReportProps> = ({ currentStoreId, storeName, 
           )}
         </button>
       </div>
+      {hideSales && (
+        <p className="mt-3 text-[10px] font-bold text-neutral-400 uppercase tracking-widest">
+          Sales amounts in the download are hidden ($•••). Orders and turn time stay visible.
+        </p>
+      )}
       {error && (
         <p className="mt-3 text-xs font-bold text-red-600">{error}</p>
       )}

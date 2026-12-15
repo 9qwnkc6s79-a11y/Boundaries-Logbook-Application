@@ -10,6 +10,8 @@ import {
 } from '../utils/driveThruMatch';
 import { driveThruStoreById } from '../utils/driveThruStores';
 import { chicagoIsoDate, formatChicagoTime, formatGapSeconds, formatSeconds } from '../utils/driveThruTime';
+import { formatSalesAmount } from '../utils/hideSales';
+import { useHideSales } from '../utils/hideSalesContext';
 
 interface DriveThruCarsProps {
   storeId: string;
@@ -18,9 +20,9 @@ interface DriveThruCarsProps {
   fixtureReport?: DriveThruReport;
 }
 
-function money(value: number | null | undefined): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) return '—';
-  return `$${value.toFixed(2)}`;
+function useSalesMoney() {
+  const { hidden } = useHideSales();
+  return (value: number | null | undefined) => formatSalesAmount(value, hidden, 'cents', '—');
 }
 
 function isReport(body: unknown): body is DriveThruReport {
@@ -53,6 +55,7 @@ function TripTiming({ row }: { row: DriveThruRow }) {
 }
 
 function CarCards({ rows }: { rows: DriveThruRow[] }) {
+  const money = useSalesMoney();
   return (
     <div className="md:hidden space-y-3">
       {rows.map(row => (
@@ -83,6 +86,7 @@ function CarCards({ rows }: { rows: DriveThruRow[] }) {
 }
 
 function CarTable({ rows }: { rows: DriveThruRow[] }) {
+  const money = useSalesMoney();
   if (rows.length === 0) {
     return <p className="text-sm font-bold text-neutral-400">No customer cars in this day.</p>;
   }
@@ -146,6 +150,7 @@ function CarTable({ rows }: { rows: DriveThruRow[] }) {
 }
 
 function UnmatchedChecks({ rows }: { rows: UnmatchedCheckRow[] }) {
+  const money = useSalesMoney();
   if (rows.length === 0) return null;
   return (
     <div>
@@ -188,6 +193,7 @@ function UnmatchedChecks({ rows }: { rows: UnmatchedCheckRow[] }) {
 }
 
 const DriveThruCars: React.FC<DriveThruCarsProps> = ({ storeId, user, fixtureReport }) => {
+  const money = useSalesMoney();
   const store = driveThruStoreById(storeId);
   const today = chicagoIsoDate(new Date());
   const [date, setDate] = useState(fixtureReport?.date || today);

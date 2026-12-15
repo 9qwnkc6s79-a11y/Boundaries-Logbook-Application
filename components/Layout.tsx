@@ -3,6 +3,8 @@ import React, { useState, useRef, useEffect } from 'react';
 import { User, UserRole, Store, ManualSection, Recipe, ToastSalesData, ToastTimeEntry, Organization } from '../types';
 import { Coffee, ClipboardCheck, GraduationCap, Users, LogOut, Menu, X, MapPin, ChevronDown, BookOpen, Cloud, CloudOff, Activity, Download, Share, Smartphone, Brain, Send, Sparkles, ChevronRight, Settings, DollarSign, TrendingUp, TrendingDown, UserCheck, Clock, LayoutDashboard, Package } from 'lucide-react';
 import { GoogleGenAI } from "@google/genai";
+import { formatSalesAmount } from '../utils/hideSales';
+import { HideSalesToggle, useHideSales } from '../utils/hideSalesContext';
 
 interface LayoutProps {
   user: User;
@@ -40,6 +42,7 @@ const Layout: React.FC<LayoutProps> = ({
   manual, recipes, version, toastSales, toastClockedIn = [], salesComparison = null,
   org
 }) => {
+  const { hidden: hideSales } = useHideSales();
   const orgName = org?.name || 'BREWSHIFT';
   const primaryColor = org?.primaryColor || '#0F2B3C';
   const orgLogo = org?.logo;
@@ -191,11 +194,14 @@ User Question: ${userMsg}`,
               <span className="text-[8px] font-black uppercase tracking-widest text-green-300/60">
                 Today's Sales
               </span>
-              <DollarSign size={12} className="text-green-400/40" />
+              <span className="flex items-center gap-0.5">
+                <HideSalesToggle tone="dark" size={14} />
+                <DollarSign size={12} className="text-green-400/40" />
+              </span>
             </div>
             <div className="flex items-baseline gap-1">
               <span className="text-xl font-black text-white tracking-tight">
-                {toastSales ? `$${toastSales.totalSales.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '--'}
+                {toastSales ? formatSalesAmount(toastSales.totalSales, hideSales, 'locale') : '--'}
               </span>
               {toastSales && toastSales.totalOrders > 0 && (
                 <span className="text-[8px] font-bold text-green-300/60 uppercase tracking-wider ml-1">
@@ -387,10 +393,11 @@ User Question: ${userMsg}`,
 
         {/* Right: Widgets + Profile */}
         <div className="flex items-center gap-1.5 flex-shrink-0">
-          <div className="bg-gradient-to-br from-green-500/10 to-emerald-500/5 rounded-lg px-2 py-1 border border-green-500/20 flex items-center gap-1">
+          <div className="bg-gradient-to-br from-green-500/10 to-emerald-500/5 rounded-lg px-1.5 py-1 border border-green-500/20 flex items-center gap-1">
+            <HideSalesToggle tone="light" size={12} />
             <DollarSign size={11} className="text-green-600 flex-shrink-0" />
             <span className="text-[11px] font-black text-[#0F2B3C] tabular-nums">
-              {toastSales ? `${Math.round(toastSales.totalSales / 1000)}k` : '--'}
+              {toastSales ? formatSalesAmount(toastSales.totalSales, hideSales, 'k') : '--'}
             </span>
           </div>
           <div className="bg-gradient-to-br from-blue-500/10 to-indigo-500/5 rounded-lg px-2 py-1 border border-blue-500/20 flex items-center gap-1">
