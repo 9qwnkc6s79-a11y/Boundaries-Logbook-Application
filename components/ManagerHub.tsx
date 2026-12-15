@@ -28,6 +28,8 @@ import { indexLiveReviewLocations, livePayloadsArePinned, rematchStoredReviewLoc
 import { sortChecklistsByStoreDay } from '../utils/checklistOrder';
 import { effectiveUnlockHour } from '../utils/logbookSubmitGuard';
 import PeoplePanel from './PeoplePanel';
+import { formatSalesAmount, formatSignedCash } from '../utils/hideSales';
+import { useHideSales } from '../utils/hideSalesContext';
 
 /**
  * Fuzzy name matching for Toast employees to database users.
@@ -177,6 +179,7 @@ const ManagerHub: React.FC<ManagerHubProps> = ({
   currentStoreId, stores = [], currentUser, onUserUpdated, onToastSalesUpdate, onToastClockedInUpdate, onSalesComparisonUpdate,
   org, onSaveOrg, onSyncToastEmployees
 }) => {
+  const { hidden: hideSales } = useHideSales();
   const [activeSubTab, setActiveSubTab] = useState<'dashboard' | 'operations' | 'settings' | 'people'>('dashboard');
   const [peopleUnreadUp, setPeopleUnreadUp] = useState(0);
   const [operationsSubTab, setOperationsSubTab] = useState<'compliance' | 'gallery' | 'cash-audit' | 'training' | 'food'>('compliance');
@@ -1652,9 +1655,9 @@ const ManagerHub: React.FC<ManagerHubProps> = ({
                     <DollarSign size={16} className="text-[#B87333] hidden md:block" />
                     <h3 className="text-[8px] md:text-[10px] font-black uppercase tracking-widest text-white/80">Today's Sales</h3>
                   </div>
-                  <div className="text-xl md:text-3xl font-black mb-1 md:mb-2">${toastSales?.totalSales?.toFixed(0) || '—'}</div>
+                  <div className="text-xl md:text-3xl font-black mb-1 md:mb-2">{formatSalesAmount(toastSales?.totalSales, hideSales, 'whole', '$—')}</div>
                   <div className="text-[8px] md:text-[10px] font-bold text-white/60">
-                    {toastSales?.totalOrders || 0} orders <span className="hidden md:inline">• ${toastSales?.averageCheck?.toFixed(2) || '—'} avg</span>
+                    {toastSales?.totalOrders || 0} orders <span className="hidden md:inline">• {formatSalesAmount(toastSales?.averageCheck, hideSales, 'cents', '$—')} avg</span>
                   </div>
                   {salesComparison && (
                     <div className={`mt-1 md:mt-2 flex items-center gap-1 text-[8px] md:text-[9px] font-black ${
@@ -1935,11 +1938,11 @@ const ManagerHub: React.FC<ManagerHubProps> = ({
                                 <div className="text-center hidden sm:block border-l border-neutral-200 pl-2 md:pl-4">
                                   <div className="text-[8px] font-black text-neutral-400 uppercase tracking-widest mb-1">Ticket</div>
                                   <div className={`text-sm font-black ${
-                                    leader.avgTicketDollars === undefined ? 'text-neutral-300' :
+                                    hideSales || leader.avgTicketDollars === undefined ? 'text-neutral-500' :
                                     leader.avgTicketDollars >= 12 ? 'text-green-600' :
                                     leader.avgTicketDollars >= 9 ? 'text-amber-600' : 'text-red-600'
                                   }`}>
-                                    {leader.avgTicketDollars !== undefined ? `$${leader.avgTicketDollars.toFixed(0)}` : 'N/A'}
+                                    {leader.avgTicketDollars !== undefined ? formatSalesAmount(leader.avgTicketDollars, hideSales, 'whole') : 'N/A'}
                                   </div>
                                 </div>
                                 <div className="text-center hidden md:block border-l border-neutral-200 pl-4">
@@ -2014,7 +2017,7 @@ const ManagerHub: React.FC<ManagerHubProps> = ({
                                           </div>
                                           <div className="text-[9px] text-neutral-500 mt-1">
                                             {leader.avgTicketDollars !== undefined ? (
-                                              <>Avg: ${leader.avgTicketDollars.toFixed(2)} • {leader.avgTicketDollars >= 12 ? 'Great upselling!' : leader.avgTicketDollars >= 9 ? 'Solid' : 'Push add-ons'}</>
+                                              <>Avg: {formatSalesAmount(leader.avgTicketDollars, hideSales, 'cents')}{!hideSales && <> • {leader.avgTicketDollars >= 12 ? 'Great upselling!' : leader.avgTicketDollars >= 9 ? 'Solid' : 'Push add-ons'}</>}</>
                                             ) : 'No order data — league middle applied'}
                                           </div>
                                         </div>
@@ -2098,7 +2101,7 @@ const ManagerHub: React.FC<ManagerHubProps> = ({
               <div className="space-y-4">
                 <div>
                   <div className="text-[10px] font-black text-neutral-400 uppercase tracking-widest mb-1">Today's Total</div>
-                  <div className="text-2xl font-black text-green-600">${toastSales?.totalSales?.toFixed(0) || '—'}</div>
+                  <div className="text-2xl font-black text-green-600">{formatSalesAmount(toastSales?.totalSales, hideSales, 'whole', '$—')}</div>
                   <div className="text-[9px] text-neutral-500 font-medium mt-1">
                     {toastSales?.totalOrders || 0} orders
                   </div>
@@ -2107,7 +2110,7 @@ const ManagerHub: React.FC<ManagerHubProps> = ({
                 <div className="pt-4 border-t border-neutral-100 grid grid-cols-2 gap-4">
                   <div>
                     <div className="text-[9px] font-bold text-neutral-500 mb-1">Avg Ticket</div>
-                    <div className="text-lg font-black text-[#0F2B3C]">${toastSales?.averageCheck?.toFixed(2) || '—'}</div>
+                    <div className="text-lg font-black text-[#0F2B3C]">{formatSalesAmount(toastSales?.averageCheck, hideSales, 'cents', '$—')}</div>
                   </div>
                   <div>
                     <div className="text-[9px] font-bold text-neutral-500 mb-1">vs Last Week</div>
@@ -2991,7 +2994,7 @@ const ManagerHub: React.FC<ManagerHubProps> = ({
                     <div className="flex-1">
                       <h3 className="font-black text-amber-900 text-lg uppercase tracking-tight mb-2">Bank Deposit Recommended</h3>
                       <p className="text-amber-800 text-sm font-medium mb-3">
-                        Safe drops since last deposit: <span className="font-black text-2xl">${expectedDeposit.toFixed(2)}</span>
+                        Safe drops since last deposit: <span className="font-black text-2xl">{formatSalesAmount(expectedDeposit, hideSales, 'cents')}</span>
                       </p>
                       <p className="text-amber-700 text-xs">Consider making a bank deposit to verify cash accuracy.</p>
                     </div>
@@ -3036,7 +3039,7 @@ const ManagerHub: React.FC<ManagerHubProps> = ({
                   {/* Expected Deposit Total */}
                   <div className="bg-[#0F2B3C] p-6 rounded-xl mb-6">
                     <p className="text-[10px] font-black uppercase tracking-widest text-white/60 mb-2">Expected Bank Deposit</p>
-                    <p className="text-4xl font-black text-white">${expectedDeposit.toFixed(2)}</p>
+                    <p className="text-4xl font-black text-white">{formatSalesAmount(expectedDeposit, hideSales, 'cents')}</p>
                     <p className="text-xs text-white/50 mt-2">Total CASH_OUT from Toast (drawer → safe)</p>
                   </div>
 
@@ -3054,7 +3057,7 @@ const ManagerHub: React.FC<ManagerHubProps> = ({
                               <span className="text-sm font-bold text-neutral-700">{new Date(date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}</span>
                               <span className="text-[10px] text-neutral-400 font-medium">{data.entries.length} drop{data.entries.length !== 1 ? 's' : ''}</span>
                             </div>
-                            <span className="text-sm font-black text-[#0F2B3C]">${data.total.toFixed(2)}</span>
+                            <span className="text-sm font-black text-[#0F2B3C]">{formatSalesAmount(data.total, hideSales, 'cents')}</span>
                           </div>
                         ))}
                       </div>
@@ -3083,7 +3086,7 @@ const ManagerHub: React.FC<ManagerHubProps> = ({
                         <span className="absolute left-4 top-1/2 -translate-y-1/2 text-neutral-400 font-bold">$</span>
                         <input
                           type="text"
-                          value={expectedDeposit.toFixed(2)}
+                          value={hideSales ? '•••' : expectedDeposit.toFixed(2)}
                           readOnly
                           className="w-full pl-8 pr-4 py-4 rounded-xl border-2 border-green-200 bg-green-50 outline-none font-bold text-lg text-green-700"
                         />
@@ -3129,10 +3132,10 @@ const ManagerHub: React.FC<ManagerHubProps> = ({
                             <div>
                               <p className="text-xs font-black uppercase tracking-widest text-neutral-600 mb-1">Variance</p>
                               <p className={`text-4xl font-black ${variance >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                                {variance >= 0 ? '+' : ''}{variance.toFixed(2)}
+                                {formatSignedCash(variance, hideSales)}
                               </p>
                               <p className="text-sm font-bold text-neutral-500 mt-1">
-                                {variancePercent >= 0 ? '+' : ''}{variancePercent.toFixed(1)}%
+                                {hideSales ? '•••%' : `${variancePercent >= 0 ? '+' : ''}${variancePercent.toFixed(1)}%`}
                               </p>
                             </div>
                             <div className={`px-6 py-3 rounded-xl font-black uppercase text-xs tracking-widest ${status === 'PASS' ? 'bg-green-600 text-white' : status === 'REVIEW' ? 'bg-yellow-600 text-white' : 'bg-red-600 text-white'}`}>
@@ -3251,16 +3254,16 @@ const ManagerHub: React.FC<ManagerHubProps> = ({
                             <div className="grid grid-cols-3 gap-4 text-sm">
                               <div>
                                 <p className="text-[10px] font-black uppercase tracking-widest text-neutral-400 mb-1">Expected</p>
-                                <p className="font-bold text-neutral-700">${deposit.expectedDeposit.toFixed(2)}</p>
+                                <p className="font-bold text-neutral-700">{formatSalesAmount(deposit.expectedDeposit, hideSales, 'cents')}</p>
                               </div>
                               <div>
                                 <p className="text-[10px] font-black uppercase tracking-widest text-neutral-400 mb-1">Actual</p>
-                                <p className="font-bold text-neutral-700">${deposit.actualDeposit.toFixed(2)}</p>
+                                <p className="font-bold text-neutral-700">{formatSalesAmount(deposit.actualDeposit, hideSales, 'cents')}</p>
                               </div>
                               <div>
                                 <p className="text-[10px] font-black uppercase tracking-widest text-neutral-400 mb-1">Variance</p>
                                 <p className={`font-bold ${deposit.variance >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                                  {deposit.variance >= 0 ? '+' : ''}{deposit.variance.toFixed(2)}
+                                  {formatSignedCash(deposit.variance, hideSales)}
                                 </p>
                               </div>
                             </div>

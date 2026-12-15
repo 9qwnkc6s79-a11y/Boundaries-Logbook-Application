@@ -12,7 +12,10 @@ export default defineConfig(({ mode }) => {
       plugins: [react()],
       define: {
         'process.env.API_KEY': JSON.stringify(env.GEMINI_API_KEY),
-        'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY)
+        'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY),
+        // Vercel sets VERCEL_ENV at build time (production | preview | development).
+        // Vite only exposes VITE_* to the client, so copy that one value across.
+        'import.meta.env.VITE_VERCEL_ENV': JSON.stringify(process.env.VERCEL_ENV || env.VERCEL_ENV || ''),
       },
       resolve: {
         alias: {

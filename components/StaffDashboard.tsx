@@ -6,6 +6,8 @@ import {
   GraduationCap, ClipboardCheck, AlertCircle, ChevronRight
 } from 'lucide-react';
 import { detectLeaders, calculateLeaderboard, LeaderLeaderboardEntry } from '../utils/leadershipTracking';
+import { formatSalesAmount } from '../utils/hideSales';
+import { useHideSales } from '../utils/hideSalesContext';
 import { db } from '../services/db';
 import PerformanceReviewsPanel from './PerformanceReviewsPanel';
 
@@ -30,6 +32,7 @@ const StaffDashboard: React.FC<StaffDashboardProps> = ({
   toastSales,
   toastClockedIn
 }) => {
+  const { hidden: hideSales } = useHideSales();
   // State for leaderboard data
   const [attributedOrders, setAttributedOrders] = useState<AttributedOrder[]>([]);
   const [trackedReviews, setTrackedReviews] = useState<TrackedGoogleReview[]>([]);
@@ -313,8 +316,8 @@ const StaffDashboard: React.FC<StaffDashboardProps> = ({
                         </span>
                       )}
                       {person.avgTicketDollars !== undefined && (
-                        <span className={person.avgTicketDollars >= 8 ? 'text-green-600' : 'text-amber-600'}>
-                          ${person.avgTicketDollars.toFixed(0)}
+                        <span className={hideSales ? 'text-neutral-500' : person.avgTicketDollars >= 8 ? 'text-green-600' : 'text-amber-600'}>
+                          {formatSalesAmount(person.avgTicketDollars, hideSales, 'whole')}
                         </span>
                       )}
                       {person.fiveStarReviewCount > 0 && (
@@ -392,7 +395,7 @@ const StaffDashboard: React.FC<StaffDashboardProps> = ({
                 <div className="bg-neutral-50 p-4 rounded-xl border border-neutral-100">
                   <div className="text-[9px] font-black text-neutral-400 uppercase tracking-widest mb-2">Today's Sales</div>
                   <div className="text-2xl font-black text-green-600">
-                    ${toastSales.totalSales?.toFixed(0) || '—'}
+                    {formatSalesAmount(toastSales.totalSales, hideSales, 'whole', '$—')}
                   </div>
                   <div className="text-[9px] text-neutral-500 font-medium mt-1">
                     {toastSales.totalOrders || 0} orders

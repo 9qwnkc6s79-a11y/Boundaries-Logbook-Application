@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, DollarSign, RefreshCw, Target } from 'lucide-react';
 import { toastAPI } from '../services/toast';
 import { ManagerBudget, ManagerStoreBudget, MissingWagePunch } from '../types';
+import { formatLaborPercent, formatSalesAmount } from '../utils/hideSales';
+import { useHideSales } from '../utils/hideSalesContext';
 
 function punchLabel(punch: MissingWagePunch): string {
   const who = punch.nameUnknown
@@ -16,17 +18,12 @@ function punchLabel(punch: MissingWagePunch): string {
   return `${who} · ${job} · ${when}${until ? `–${until}` : ''} · missing ${missing} · ${hours}`;
 }
 
-function money(n: number | null): string {
-  if (n === null) return '—';
-  return n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
-}
-
-function pct(n: number | null): string {
-  if (n === null) return '—';
-  return `${n.toFixed(1)}%`;
+function money(n: number | null, hidden: boolean): string {
+  return formatSalesAmount(n, hidden, 'currency');
 }
 
 function StoreRow({ store, target }: { store: ManagerStoreBudget; target: number }) {
+  const { hidden } = useHideSales();
   const laborReady = store.laborStatus === 'ok' && store.mtdLaborPercent !== null;
   const laborTone = !laborReady
     ? 'text-neutral-500'
@@ -43,7 +40,7 @@ function StoreRow({ store, target }: { store: ManagerStoreBudget; target: number
     store.laborStatus === 'incomplete'
       ? 'Incomplete'
       : laborReady
-        ? money(store.mtdLaborDollars)
+        ? money(store.mtdLaborDollars, false)
         : 'Unavailable';
 
   const salesFailed = store.todaySales === null && store.mtdSales === null;
@@ -54,7 +51,7 @@ function StoreRow({ store, target }: { store: ManagerStoreBudget; target: number
       <div className="flex items-center justify-between gap-2 mb-3">
         <h3 className="text-sm font-black text-[#0F2B3C] uppercase tracking-tight">{store.name}</h3>
         <span className={`inline-flex px-2 py-0.5 text-[9px] font-black uppercase tracking-widest rounded-full border ${badgeTone}`}>
-          {target}% {laborReady ? (store.laborVsTarget === 'under' ? '· under' : '· over') : '· waiting'}
+          {target}% {laborReady ? (hidden ? '· •••' : store.laborVsTarget === 'under' ? '· under' : '· over') : '· waiting'}
         </span>
       </div>
 
@@ -98,11 +95,11 @@ function StoreRow({ store, target }: { store: ManagerStoreBudget; target: number
       <dl className="space-y-2">
         <div className="flex justify-between gap-4">
           <dt className="text-[10px] font-black uppercase tracking-widest text-neutral-400">Today sales</dt>
-          <dd className="text-sm font-black text-[#0F2B3C]">{money(store.todaySales)}</dd>
+          <dd className="text-sm font-black text-[#0F2B3C]">{money(store.todaySales, hidden)}</dd>
         </div>
         <div className="flex justify-between gap-4">
           <dt className="text-[10px] font-black uppercase tracking-widest text-neutral-400">MTD sales</dt>
-          <dd className="text-sm font-black text-[#0F2B3C]">{money(store.mtdSales)}</dd>
+          <dd className="text-sm font-black text-[#0F2B3C]">{money(store.mtdSales, hidden)}</dd>
         </div>
         <div className="flex justify-between gap-4">
           <dt className="text-[10px] font-black uppercase tracking-widest text-neutral-400">MTD labor $</dt>
@@ -110,7 +107,7 @@ function StoreRow({ store, target }: { store: ManagerStoreBudget; target: number
         </div>
         <div className="flex justify-between gap-4">
           <dt className="text-[10px] font-black uppercase tracking-widest text-neutral-400">MTD labor %</dt>
-          <dd className={`text-sm font-black ${laborTone}`}>{pct(store.mtdLaborPercent)}</dd>
+          <dd className={`text-sm font-black ${laborTone}`}>{formatLaborPercent(store.mtdLaborPercent, hidden)}</dd>
         </div>
       </dl>
       {store.laborStatus === 'ok' && (store.punchesExcluded ?? 0) > 0 && (
