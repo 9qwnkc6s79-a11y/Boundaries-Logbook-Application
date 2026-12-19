@@ -14,8 +14,10 @@ import { nightlyWasteBlocksSubmit, NightlyWasteGate } from '../utils/wasteLog';
 import { chicagoYmd, countDueLabel, weeklyCountState } from '../utils/inventoryCountDraft';
 import {
   computeChecklistTargetDate,
+  findSubmittedSubmissionForDate,
   resolveSessionTargetDate,
   shouldClearLocalResponsesForMissingDraft,
+  submissionIdForTemplate,
   toLocalYYYYMMDD,
 } from '../utils/logbookSubmitGuard';
 
@@ -209,7 +211,10 @@ const OpsView: React.FC<OpsViewProps> = ({ user, storeId, allUsers, templates, e
   const activeStoreId = storeId || user.storeId;
   const [activeTemplate, setActiveTemplate] = useState<ChecklistTemplate | null>(() => {
     const saved = localStorage.getItem('boundaries_active_template_id');
-    return saved ? templates.find(t => t.id === saved) || null : null;
+    const match = saved ? templates.find(t => t.id === saved) || null : null;
+    // A saved id from the other store must not reopen that store's checklist.
+    if (match && storeId && match.storeId !== storeId) return null;
+    return match;
   });
   const [activeSubmissionId, setActiveSubmissionId] = useState<string | null>(null);
   const [isReadOnly, setIsReadOnly] = useState(false);
@@ -238,6 +243,35 @@ const OpsView: React.FC<OpsViewProps> = ({ user, storeId, allUsers, templates, e
   const sessionTargetDateRef = useRef<string | null>(null);
   const responsesRef = useRef(responses);
   responsesRef.current = responses;
+
+  // Open or leave a checklist with a clean form. Leaving a half-done checklist
+  // used to keep its draft id and checks; the next checklist then saved into,
+  // and submitted, the previous one.
+  const openTemplate = useCallback((tpl: ChecklistTemplate | null) => {
+    setActiveSubmissionId(null);
+    setResponses({});
+    responsesRef.current = {};
+    setIsReadOnly(false);
+    setValidationError(null);
+    setShowReopenConfirm(false);
+    lastSyncedSubmissionRef.current = null;
+    interactionLock.current = {};
+    sessionTargetDateRef.current = null;
+    setActiveTemplate(tpl);
+  }, []);
+
+  const formSubmissionId = (templateId: string) => {
+    const template = templates.find(t => t.id === templateId) || activeTemplate;
+    const targetDate = template ? getTargetDate(template) : undefined;
+    return submissionIdForTemplate(activeSubmissionId, templateId, existingSubmissions, targetDate);
+  };
+
+  // Manager store switch, or a template that is no longer on this store.
+  useEffect(() => {
+    if (!activeTemplate) return;
+    const stillHere = templates.some(t => t.id === activeTemplate.id && (!activeStoreId || t.storeId === activeStoreId));
+    if (!stillHere) openTemplate(null);
+  }, [activeStoreId, templates, activeTemplate, openTemplate]);
 
   useEffect(() => {
     if (activeTemplate?.type !== 'CLOSING') setWasteGate(null);
@@ -271,64 +305,12 @@ const OpsView: React.FC<OpsViewProps> = ({ user, storeId, allUsers, templates, e
     return computed;
   }, [activeTemplate, getLocalYYYYMMDD]);
 
-  // Calculate when a submission should unlock based on template type
-  // Uses submittedAt (when user actually submitted) not date (the target date)
-  const getUnlockTime = useCallback((submission: ChecklistSubmission, template: ChecklistTemplate): Date => {
-    // Use actual submission time, fallback to date if submittedAt not available
-    const submittedAt = submission.submittedAt
-      ? new Date(submission.submittedAt)
-      : new Date(submission.date + 'T23:59:59');
-
-    const daysOfWeek = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-    const dayNameInTemplate = daysOfWeek.find(d => template.name.includes(d));
-
-    if (template.type === 'WEEKLY' && dayNameInTemplate) {
-      // Weekly maintenance: unlock at same day next week (midnight)
-      const unlockDate = new Date(submittedAt);
-      unlockDate.setDate(submittedAt.getDate() + 7);
-      unlockDate.setHours(0, 0, 0, 0);
-      return unlockDate;
-    } else if (template.type === 'CLOSING') {
-      // Closing checklist: unlock at noon the next calendar day after submission
-      const unlockDate = new Date(submittedAt);
-      unlockDate.setDate(submittedAt.getDate() + 1);
-      unlockDate.setHours(12, 0, 0, 0);
-      return unlockDate;
-    } else {
-      // Opening/other checklists: unlock at midnight (start of next calendar day after submission)
-      const unlockDate = new Date(submittedAt);
-      unlockDate.setDate(submittedAt.getDate() + 1);
-      unlockDate.setHours(0, 0, 0, 0);
-      return unlockDate;
-    }
-  }, []);
-
-  // Check if a checklist is currently locked due to a recent submission
-  const getLockedSubmission = useCallback((template: ChecklistTemplate): ChecklistSubmission | null => {
-    const now = new Date();
-    const todayStr = getLocalYYYYMMDD(now);
-
-    // Find all finalized submissions for this template (not drafts)
-    const finalizedSubmissions = existingSubmissions.filter(s =>
-      s.templateId === template.id &&
-      s.status !== 'DRAFT'
-    );
-
-    console.log(`[Lock Check] Template: ${template.name}, Today: ${todayStr}`);
-    console.log(`[Lock Check] Found ${finalizedSubmissions.length} finalized submissions`);
-
-    // Check if any submission is still within its lock period
-    for (const submission of finalizedSubmissions) {
-      const unlockTime = getUnlockTime(submission, template);
-      const isLocked = now < unlockTime;
-      console.log(`[Lock Check] Submission date: ${submission.date}, status: ${submission.status}, unlockTime: ${unlockTime.toISOString()}, now: ${now.toISOString()}, isLocked: ${isLocked}`);
-      if (isLocked) {
-        return submission;
-      }
-    }
-
-    return null;
-  }, [existingSubmissions, getUnlockTime, getLocalYYYYMMDD]);
+  // Read-only only when this checklist's current business date is already submitted.
+  // A previous day's late submit must not archive today's book.
+  const getSubmittedForTarget = useCallback((template: ChecklistTemplate): ChecklistSubmission | null => {
+    const targetDate = getTargetDate(template);
+    return findSubmittedSubmissionForDate(existingSubmissions, template.id, targetDate);
+  }, [existingSubmissions, getTargetDate]);
 
   const markInteraction = useCallback((taskId: string) => {
     interactionLock.current[taskId] = Date.now();
@@ -365,8 +347,8 @@ const OpsView: React.FC<OpsViewProps> = ({ user, storeId, allUsers, templates, e
 
     const targetDate = getTargetDate(activeTemplate);
 
-    // First check if there's a locked submission (takes priority)
-    const lockedSubmission = getLockedSubmission(activeTemplate);
+    // A submitted row for this target date is read-only. Otherwise use today's draft.
+    const lockedSubmission = getSubmittedForTarget(activeTemplate);
 
     // Use locked submission if exists, otherwise look for draft on target date
     const submission = lockedSubmission || existingSubmissions.find(s =>
@@ -397,7 +379,9 @@ const OpsView: React.FC<OpsViewProps> = ({ user, storeId, allUsers, templates, e
       setResponses(prev => {
         const next: Record<string, any> = {};
 
+        const ownTaskIds = new Set(activeTemplate.tasks.map(task => task.id));
         submission.taskResults.forEach(res => {
+          if (!ownTaskIds.has(res.taskId)) return;
           const lastInteraction = interactionLock.current[res.taskId] || 0;
           const timeSinceInteraction = Date.now() - lastInteraction;
           // Handle both single photoUrl and multiple photoUrls
@@ -455,7 +439,7 @@ const OpsView: React.FC<OpsViewProps> = ({ user, storeId, allUsers, templates, e
         setResponses({});
       }
     }
-  }, [existingSubmissions, activeTemplate, getTargetDate, getLockedSubmission]);
+  }, [existingSubmissions, activeTemplate, getTargetDate, getSubmittedForTarget]);
 
   const handleToggle = (taskId: string) => {
     if (isReadOnly || isSaving) return;
@@ -494,7 +478,7 @@ const OpsView: React.FC<OpsViewProps> = ({ user, storeId, allUsers, templates, e
       };
 
       onUpdate({
-        id: activeSubmissionId || undefined,
+        id: formSubmissionId(activeTemplate!.id),
         templateId: activeTemplate!.id,
         responses: updated,
         isFinal: false,
@@ -518,7 +502,7 @@ const OpsView: React.FC<OpsViewProps> = ({ user, storeId, allUsers, templates, e
         }
       };
       onUpdate({
-        id: activeSubmissionId || undefined,
+        id: formSubmissionId(activeTemplate!.id),
         templateId: activeTemplate!.id,
         responses: updated,
         isFinal: false,
@@ -534,7 +518,7 @@ const OpsView: React.FC<OpsViewProps> = ({ user, storeId, allUsers, templates, e
     setResponses(prev => {
       const updated = { ...prev, [taskId]: { ...prev[taskId], comment } };
       onUpdate({
-        id: activeSubmissionId || undefined,
+        id: formSubmissionId(activeTemplate!.id),
         templateId: activeTemplate!.id,
         responses: updated,
         isFinal: false,
@@ -565,9 +549,9 @@ const OpsView: React.FC<OpsViewProps> = ({ user, storeId, allUsers, templates, e
 
       // Upload to Firebase Storage
       const targetDate = getTargetDate(activeTemplate);
-      const submissionId = activeSubmissionId || `sub-${Date.now()}`;
+      const submissionId = formSubmissionId(activeTemplate.id) || `sub-${Date.now()}`;
       const photoIndex = (responses[taskId]?.photos?.length || 0) + 1;
-      const storagePath = `photos/${user.storeId}/${targetDate}/${submissionId}/${taskId}-${photoIndex}.jpg`;
+      const storagePath = `photos/${activeStoreId}/${targetDate}/${submissionId}/${taskId}-${photoIndex}.jpg`;
 
       console.log(`[Photo] Uploading to Firebase Storage: ${storagePath}`);
       let photoUrl: string;
@@ -599,7 +583,7 @@ const OpsView: React.FC<OpsViewProps> = ({ user, storeId, allUsers, templates, e
           }
         };
         onUpdate({
-          id: activeSubmissionId || undefined,
+          id: formSubmissionId(activeTemplate!.id),
           templateId: activeTemplate.id,
           responses: updated,
           isFinal: false,
@@ -669,7 +653,7 @@ const OpsView: React.FC<OpsViewProps> = ({ user, storeId, allUsers, templates, e
     }
 
     const payload = {
-      id: activeSubmissionId || undefined,
+          id: formSubmissionId(activeTemplate.id),
       templateId: activeTemplate!.id,
       responses,
       isFinal,
@@ -693,11 +677,7 @@ const OpsView: React.FC<OpsViewProps> = ({ user, storeId, allUsers, templates, e
     setIsSaving(false);
 
     if (ok) {
-      setActiveTemplate(null);
-      setResponses({});
-      setActiveSubmissionId(null);
-      lastSyncedSubmissionRef.current = null;
-      sessionTargetDateRef.current = null;
+      openTemplate(null);
       setSubmitError(null);
     } else {
       setSubmitError('Failed to save logbook entry. Your work is still here — check your connection and try again.');
@@ -732,9 +712,8 @@ const OpsView: React.FC<OpsViewProps> = ({ user, storeId, allUsers, templates, e
 
   if (activeTemplate) {
     const targetDate = getTargetDate(activeTemplate);
-    const lockedSubmission = getLockedSubmission(activeTemplate);
+    const lockedSubmission = getSubmittedForTarget(activeTemplate);
     const displayDate = lockedSubmission ? lockedSubmission.date : targetDate;
-    const unlockTime = lockedSubmission ? getUnlockTime(lockedSubmission, activeTemplate) : null;
 
     return (
       <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
@@ -754,7 +733,7 @@ const OpsView: React.FC<OpsViewProps> = ({ user, storeId, allUsers, templates, e
                 Reopen Protocol?
               </h3>
               <p className="text-neutral-500 text-sm font-medium mb-8 leading-relaxed text-center">
-                This will wipe today's archived submission for the entire team so it can be corrected. This action is irreversible.
+                This will wipe today's submitted log for the entire team so it can be corrected. This action is irreversible.
               </p>
               <div className="flex gap-3">
                 <button onClick={() => setShowReopenConfirm(false)} className="flex-1 py-4 bg-neutral-100 text-neutral-400 font-black uppercase tracking-widest text-[10px] rounded-xl hover:bg-neutral-200 transition-colors">Cancel</button>
@@ -785,13 +764,8 @@ const OpsView: React.FC<OpsViewProps> = ({ user, storeId, allUsers, templates, e
                 {isReadOnly && (
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="bg-green-100 text-green-700 px-2 py-0.5 rounded-full flex items-center gap-1 font-black text-[10px] uppercase tracking-widest shadow-sm">
-                      <Lock size={10}/> Archived
+                      <Lock size={10}/> Submitted
                     </span>
-                    {unlockTime && (
-                      <span className="text-[10px] text-green-600/70 font-bold">
-                        Unlocks {unlockTime.toLocaleDateString()} {unlockTime.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
-                      </span>
-                    )}
                     {isManager && (
                       <button
                         onClick={() => setShowReopenConfirm(true)}
@@ -805,7 +779,7 @@ const OpsView: React.FC<OpsViewProps> = ({ user, storeId, allUsers, templates, e
               </div>
             </div>
             <button 
-              onClick={() => { if (!isSaving) setActiveTemplate(null); }}
+              onClick={() => { if (!isSaving) openTemplate(null); }}
               disabled={isSaving}
               className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-neutral-100 text-neutral-500 flex items-center justify-center disabled:opacity-50"
             >
@@ -1088,12 +1062,8 @@ const OpsView: React.FC<OpsViewProps> = ({ user, storeId, allUsers, templates, e
           {list.map(tpl => {
             const targetDate = getTargetDate(tpl);
 
-            // Check if there's a locked submission (may be from a different date but still within lock period)
-            const lockedSubmission = getLockedSubmission(tpl);
+            const lockedSubmission = getSubmittedForTarget(tpl);
             const isFinalized = !!lockedSubmission;
-
-            // Calculate unlock time for display
-            const unlockTime = lockedSubmission ? getUnlockTime(lockedSubmission, tpl) : null;
 
             // Only look for draft if not already locked
             const draft = !isFinalized ? existingSubmissions.find(s =>
@@ -1108,7 +1078,7 @@ const OpsView: React.FC<OpsViewProps> = ({ user, storeId, allUsers, templates, e
             return (
               <button
                 key={tpl.id}
-                onClick={() => setActiveTemplate(tpl)}
+                onClick={() => openTemplate(tpl)}
                 className={`group relative bg-white p-5 sm:p-6 rounded-xl border transition-all duration-300 text-left overflow-hidden ${
                   isFinalized 
                     ? 'border-green-200 bg-green-50/20 shadow-inner' 
@@ -1119,13 +1089,8 @@ const OpsView: React.FC<OpsViewProps> = ({ user, storeId, allUsers, templates, e
                   {isFinalized ? (
                     <div className="flex flex-col items-end gap-1">
                       <span className="flex items-center gap-1.5 px-3 py-1 bg-green-600 text-white text-[9px] font-black uppercase tracking-widest rounded-xl shadow-lg animate-in zoom-in">
-                        <Lock size={12} strokeWidth={3} /> ARCHIVED
+                        <Lock size={12} strokeWidth={3} /> SUBMITTED
                       </span>
-                      {unlockTime && (
-                        <span className="text-[8px] font-bold text-green-600/70">
-                          Unlocks {unlockTime.toLocaleDateString()} {unlockTime.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
-                        </span>
-                      )}
                     </div>
                   ) : draft ? (
                     <div className="flex flex-col items-end gap-1">
@@ -1162,11 +1127,18 @@ const OpsView: React.FC<OpsViewProps> = ({ user, storeId, allUsers, templates, e
       </header>
 
       <div className="space-y-16">
-        {renderProtocolGrid(dailyProtocols, "Daily Essentials")}
-        
-        <div className="h-px bg-neutral-100 w-full" />
-        
-        {renderProtocolGrid(maintenanceProtocols, "Maintenance Cycles")}
+        {dailyProtocols.length === 0 && maintenanceProtocols.length === 0 ? (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 px-5 py-6">
+            <p className="text-sm font-bold text-amber-900">No checklists are loaded for this store yet.</p>
+            <p className="text-xs font-medium text-amber-800 mt-1">Refresh the page. If the logbook stays empty, the store checklist list did not load.</p>
+          </div>
+        ) : (
+          <>
+            {renderProtocolGrid(dailyProtocols, "Daily Essentials")}
+            <div className="h-px bg-neutral-100 w-full" />
+            {renderProtocolGrid(maintenanceProtocols, "Maintenance Cycles")}
+          </>
+        )}
       </div>
     </div>
   );
