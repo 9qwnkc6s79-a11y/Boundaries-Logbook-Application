@@ -22,7 +22,7 @@ import { countQueuedUploads, forgetUploaded, rememberFailedUpload, uploadsDue } 
 import { replaceDataUrl } from './utils/uploadQueue';
 import { storeRosterUsers } from './utils/performanceReviews';
 import { buildToastSyncedUser, decideToastRosterSync } from './utils/toastRosterSync';
-import { shouldReplaceLocalSubmissions } from './utils/logbookSubmitGuard';
+import { findExistingSubmissionForSave, keepTaskResultsForTemplate, shouldReplaceLocalSubmissions, shouldReplaceLocalTemplates } from './utils/logbookSubmitGuard';
 import { mergePendingProgress } from './utils/progressUploads';
 import { Lock, ShieldCheck } from 'lucide-react';
 
@@ -235,7 +235,7 @@ const App: React.FC = () => {
         // Keep locally-completed lessons on screen until the cloud has them.
         setProgress(mergePendingProgress(data.progress, pendingProgressRef.current));
       }
-      if (data.templates) setTemplates(data.templates);
+      if (shouldReplaceLocalTemplates(data.templates)) setTemplates(data.templates!);
       if (data.curriculum) setCurriculum(sortCurriculum(data.curriculum));
       if (data.manual) setManual(data.manual);
       if (data.recipes) setRecipes(data.recipes);
@@ -803,18 +803,23 @@ const App: React.FC = () => {
     // cannot expire the 7s window and restore a pre-submit cloud snapshot.
     lastSubmissionUpdateRef.current = Date.now();
 
-    const taskResults = Object.entries(data.responses).map(([taskId, res]: any) => ({
-      taskId,
-      completed: res.completed,
-      photoUrl: res.photo, // Keep for backwards compatibility
-      photoUrls: res.photos || (res.photo ? [res.photo] : undefined), // New array format
-      value: res.value,
-      comment: res.comment,
-      completedByUserId: res.completedByUserId || currentUser?.id || 'unknown',
-      completedAt: res.completedAt || new Date().toISOString(),
-      aiFlagged: res.aiFlagged,
-      aiReason: res.aiReason
-    }));
+    const templateForSave = templates.find(t => t.id === data.templateId);
+    const taskResults = keepTaskResultsForTemplate(
+      Object.entries(data.responses).map(([taskId, res]: any) => ({
+        taskId,
+        completed: res.completed,
+        photoUrl: res.photo, // Keep for backwards compatibility
+        photoUrls: res.photos || (res.photo ? [res.photo] : undefined), // New array format
+        value: res.value,
+        comment: res.comment,
+        completedByUserId: res.completedByUserId || currentUser?.id || 'unknown',
+        completedAt: res.completedAt || new Date().toISOString(),
+        aiFlagged: res.aiFlagged,
+        aiReason: res.aiReason
+      })),
+      templateForSave,
+      templates,
+    );
 
     // Log photo task info for debugging
     const photoTasks = taskResults.filter(r => r.photoUrls && r.photoUrls.length > 0);
@@ -824,9 +829,11 @@ const App: React.FC = () => {
       console.log(`[Checklist] ${photoTasks.length} task(s) with ${totalPhotos} total photo(s), size: ${Math.round(totalPhotoSize / 1024)}KB`);
     }
 
-    const existing = data.id 
-      ? submissions.find(s => s.id === data.id)
-      : submissions.find(s => s.templateId === data.templateId && s.storeId === currentStoreId && s.date === data.targetDate && s.status === 'DRAFT');
+    // Never let one checklist's form write into (or finalize) another checklist's row.
+    const { existing, idMismatch } = findExistingSubmissionForSave<ChecklistSubmission>(submissions, data, currentStoreId);
+    if (idMismatch) {
+      console.warn(`[Checklist] Ignored submission id ${data.id}: it does not belong to ${data.templateId} on ${data.targetDate}`);
+    }
 
     // Capture Toast metrics snapshot when finalizing for leader performance scoring
     const toastSnapshotData = data.isFinal && toastSales ? {
@@ -844,7 +851,7 @@ const App: React.FC = () => {
       submittedAt: data.isFinal ? new Date().toISOString() : existing.submittedAt,
       toastSnapshot: toastSnapshotData || existing.toastSnapshot,
     } : {
-      id: data.id || `sub-${Date.now()}`,
+      id: (!idMismatch && data.id) || `sub-${Date.now()}`,
       userId: currentUser?.id || 'anonymous',
       storeId: currentStoreId,
       templateId: data.templateId,
