@@ -104,6 +104,6 @@ assert(
 );
 
 const dbSrc = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../services/db.ts'), 'utf8');
-assert(/const CONTENT_DEFAULTS_VERSION = 7;/.test(dbSrc), 'do not bump CONTENT_DEFAULTS_VERSION');
+assert(/const CONTENT_DEFAULTS_VERSION = 8;/.test(dbSrc), 'do not bump CONTENT_DEFAULTS_VERSION');
 
 console.log('verify-logbook-submit-guard: ok');

@@ -37,6 +37,7 @@ import { createKeyedSerialQueue, mergeWasteEntries } from '../utils/wasteQueue';
 import { decideSubmissionsWriteBase, submissionsMatch } from '../utils/submissionWriteGuard';
 import { mergeUserRecords, userDocId, USERS_ARRAY_READ_ONLY_KEY } from '../utils/userRecords';
 import { applyRecordWrite, buildLogbookRecord, type LogbookRecord } from '../utils/logbookRecords';
+import { keepTaskResultsForTemplate } from '../utils/logbookSubmitGuard';
 import { arrayWriteFits, mergeAttributedOrders, orderDocId } from '../utils/attributedOrderRecords';
 
 declare const firebase: any;
@@ -938,13 +939,26 @@ class CloudAPI {
       }
       console.log(`[DB] pushSubmission: Fetched ${all.length} existing submissions`);
 
-      const existingIdx = all.findIndex(s => s.id === submission.id);
+      let existingIdx = all.findIndex(s => s.id === submission.id);
+      // A stale form id must not update a different checklist or store.
+      if (existingIdx > -1) {
+        const existing = all[existingIdx];
+        if (existing.templateId !== submission.templateId || existing.storeId !== submission.storeId) {
+          console.warn(`[DB] pushSubmission: id ${submission.id} belongs to ${existing.templateId}/${existing.storeId}, not ${submission.templateId}/${submission.storeId}; saving a new row`);
+          submission = { ...submission, id: `sub-${Date.now()}` };
+          existingIdx = -1;
+        }
+      }
+      const templatesForSave = await this.fetchTemplates();
+      const templateForSave = templatesForSave.find(t => t.id === submission.templateId);
+      const cleanResults = (results: ChecklistSubmission['taskResults']) =>
+        keepTaskResultsForTemplate(results || [], templateForSave, templatesForSave);
       let next;
       if (existingIdx > -1) {
         console.log(`[DB] pushSubmission: Updating existing submission at index ${existingIdx}`);
         const existing = all[existingIdx];
-        const mergedResults = [...existing.taskResults];
-        submission.taskResults.forEach(newRes => {
+        const mergedResults = [...cleanResults(existing.taskResults)];
+        cleanResults(submission.taskResults).forEach(newRes => {
           const idx = mergedResults.findIndex(r => r.taskId === newRes.taskId);
           if (idx === -1) mergedResults.push(newRes);
           else if (newRes.completed || newRes.value || newRes.photoUrl || (newRes.photoUrls && newRes.photoUrls.length > 0) || newRes.comment) mergedResults[idx] = newRes;
@@ -956,7 +970,7 @@ class CloudAPI {
         } : s);
       } else {
         console.log(`[DB] pushSubmission: Adding new submission`);
-        next = [submission, ...all];
+        next = [{ ...submission, taskResults: cleanResults(submission.taskResults) }, ...all];
       }
 
       // Strip base64 from older rows first (same as before), then split retention.
