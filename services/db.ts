@@ -18,6 +18,7 @@ import { mergeRestoredSubmissions, SUBMISSIONS_MAX_BYTES, SUBMISSIONS_RESTORE_CO
 import { findUserForOffboard, isRunnableOffboardTarget, needsOffboard, OFFBOARD_TARGETS, offboardedUser } from '../utils/userOffboard';
 import { currentReviewPeriod, prunePerformanceReviews, upsertPerformanceReview } from '../utils/performanceReviews';
 import { appendFallAvailableFlavors } from '../utils/fallMenuRematch';
+import { appendDec31DrinksToCurriculum, appendDec31DrinksToManual, appendDec31Recipes } from '../utils/dec31Drinks';
 import { correctWinterCurriculum, correctWinterInventory, correctWinterRecipes, remapWinterInventoryCounts } from '../utils/winterSyrupBrands';
 import { applyParSheet, PAR_SHEET_DEC_2026_KEY } from '../utils/parSheetDec2026';
 import { applyInventoryCatalog, INVENTORY_CATALOG_KEY } from '../utils/inventoryCatalog';
@@ -2400,6 +2401,14 @@ class CloudAPI {
       needsCurriculumUpdate = true;
     }
 
+    // Thu Dec 31, 2026 drinks. Append-only on Module 14; rename the old Champagne name.
+    const dec31Academy = appendDec31DrinksToCurriculum(curriculum);
+    if (dec31Academy.mutated) {
+      console.log('[Firestore] globalSync: Appended Dec 31 drinks to Academy menu reference');
+      curriculum = dec31Academy.modules;
+      needsCurriculumUpdate = true;
+    }
+
     // Save curriculum and version if changes detected
     if (needsCurriculumUpdate || needsVersionUpdate) {
       console.log(`[Firestore] globalSync: Saving updated curriculum to Firebase`);
@@ -2468,6 +2477,17 @@ class CloudAPI {
       }
     }
 
+    // Append-only Dec 31 drinks on the live manual. Does not bump content version
+    // and does not replace manager-edited sections.
+    if (Array.isArray(finalManual) && finalManual.length > 0) {
+      const dec31Manual = appendDec31DrinksToManual(finalManual);
+      if (dec31Manual.mutated) {
+        console.log('[Firestore] globalSync: Appended Dec 31 drinks to Ops Manual §5 / §7');
+        finalManual = dec31Manual.next;
+        await this.remoteSet(DOC_KEYS.MANUAL, finalManual);
+      }
+    }
+
     // Winter syrup brand text, plus a TODO on an SF Peppermint Mocha card.
     // Does not invent a peppermint syrup. No-op when the card is absent.
     if (mergedRecipes.length > 0) {
@@ -2475,6 +2495,12 @@ class CloudAPI {
       if (brandedRecipes.mutated) {
         console.log('[Firestore] globalSync: Corrected winter syrup brands in recipes');
         mergedRecipes = brandedRecipes.recipes;
+        await this.remoteSet(DOC_KEYS.RECIPES, mergedRecipes);
+      }
+      const launched = appendDec31Recipes(mergedRecipes, defaults.recipes);
+      if (launched.mutated) {
+        console.log('[Firestore] globalSync: Appended Dec 31 drink recipes (existing cards unchanged)');
+        mergedRecipes = launched.recipes;
         await this.remoteSet(DOC_KEYS.RECIPES, mergedRecipes);
       }
     }

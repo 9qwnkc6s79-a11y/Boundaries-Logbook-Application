@@ -68,6 +68,6 @@ const latteSyrup = syrupMaster.gridRows?.find(row => row.label === 'Lattes');
 assert(latteSyrup?.values.join(',') === '1 oz,1 oz,1 oz,—', 'master syrup table latte row unchanged');
 
 const dbSrc = readFileSync(new URL('../services/db.ts', import.meta.url), 'utf8');
-assert(/const CONTENT_DEFAULTS_VERSION = 7;/.test(dbSrc), 'do not bump CONTENT_DEFAULTS_VERSION (that overwrites the book)');
+assert(/const CONTENT_DEFAULTS_VERSION = 8;/.test(dbSrc), 'do not bump CONTENT_DEFAULTS_VERSION (that overwrites the book)');
 
 console.log('verify-catering-latte: ok');

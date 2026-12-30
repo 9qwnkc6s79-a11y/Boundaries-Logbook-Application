@@ -1,4 +1,5 @@
 import { TACO_REHEAT_MD } from './tacoReheatManual';
+import { ACADEMY_DRINKS_BLOCK, MANUAL_CHAMPAGNE_MD, MANUAL_MIDNIGHT_MD } from '../utils/dec31Drinks';
 
 import { TrainingModule, ChecklistTemplate, UserRole, User, Store, Recipe, ManualSection } from '../types';
 import { NEW_TRAINING_MODULES } from './newModules';
@@ -172,7 +173,9 @@ Customers come to Boundaries for **Speed, Quality, and Consistency**. These aren
 ### Hot Teas / Kiddos Coffee
 - **Hot Tea**: Label cup → Add syrup (if any) → Pass to Person 2 → Sachet + hot water → Lid → Expo.
 - **Kiddo’s Coffee / Steamer**: Label cup → Add syrup → Steam milk → Pour → Lid → Expo.
-- *Never stir after pour.*`
+- *Never stir after pour.*
+
+${MANUAL_MIDNIGHT_MD}`
   },
   {
     id: 's-6',
@@ -226,7 +229,9 @@ Espresso is dosed at 18 g per double shot. Pull to standard shot time, then **ch
 Frozen energy drinks and frozen lemonades are both **blended to order individually**. Neither is pre-batched and neither runs in the frozen machine. Frozen coffee is the only product on the 6455-CL.
 
 ### 7.3 Sodas, Smoothies, Teas, Energy & Lemonades
-Builds are specified in the Recipe Book. Smoothie and energy builds are complete. Sodas, lemonade flavor builds, and all tea recipes are still open. Syrup volume for every category is set by **Syrup by Drink Size** in Section 10.`
+Builds are specified in the Recipe Book. Smoothie and energy builds are complete. Sodas, lemonade flavor builds, and all tea recipes are still open. Syrup volume for every category is set by **Syrup by Drink Size** in Section 10.
+
+${MANUAL_CHAMPAGNE_MD}`
   },
   {
     id: 's-8',
@@ -1120,7 +1125,9 @@ AVAILABLE FLAVORS
 ═══════════════════════════════════════
 TX Delight, Vanilla (SF), Dark Choc (SF), Caramel (SF), White Choc, Hazelnut, Salted Caramel, Lavender, Honey, Maple, Coconut, Cardamom, Mango, Peach, Banana, Blue Razz, Pomegranate, Kiwi, Raspberry, Strawberry, Blueberry, Cherry, Lime, Orange, Pineapple, Seasonal
 
-Sugar-Free Options: Vanilla, Dark Chocolate, Caramel`
+Sugar-Free Options: Vanilla, Dark Chocolate, Caramel
+
+${ACADEMY_DRINKS_BLOCK}`
       },
       {
         id: 'l-menu-quiz',
