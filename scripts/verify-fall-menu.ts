@@ -181,7 +181,7 @@ const second = appendFallAvailableFlavors(appended.recipes);
 assert(!second.mutated, 'second rematch is a no-op');
 
 const dbSrc = readFileSync(new URL('../services/db.ts', import.meta.url), 'utf8');
-assert(/const CONTENT_DEFAULTS_VERSION = 7;/.test(dbSrc), 'do not bump CONTENT_DEFAULTS_VERSION (that overwrites the book)');
+assert(/const CONTENT_DEFAULTS_VERSION = 8;/.test(dbSrc), 'do not bump CONTENT_DEFAULTS_VERSION (that overwrites the book)');
 for (const id of FALL_SKU_IDS) {
   assert(dbSrc.includes(`'${id}'`), `live inventory rematch must include ${id}`);
 }

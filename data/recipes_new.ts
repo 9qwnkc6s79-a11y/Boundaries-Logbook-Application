@@ -226,7 +226,8 @@ export const BOUNDARIES_RECIPES: Recipe[] = [
       { label: 'Strawberry Storm', values: ['Strawberry, Lavender', 'Two-way'] },
       { label: 'Voltage', values: ['Blackberry, Lemon Concentrate', 'Two-way'] },
       { label: 'Blue Haze', values: ['Lavender, Blue Raspberry, Pomegranate', 'Three-way'] },
-      { label: 'Dreamwave', values: ['Passionfruit, Strawberry, Kiwi', 'Three-way'] }
+      { label: 'Dreamwave', values: ['Passionfruit, Strawberry, Kiwi', 'Three-way'] },
+      { label: 'Champagne Problem', values: ['Monin White Peach, 1883 Passionfruit', 'Two-way'] }
     ]
   },
   {
@@ -769,5 +770,32 @@ export const BOUNDARIES_RECIPES: Recipe[] = [
       'Dash cinnamon on top'
     ],
     notes: 'Deviates from the standard pour. 8oz only.'
+  },
+
+  // ── 19. LAUNCH Thu Dec 31, 2026 ──
+  {
+    id: 'r-midnight-shaker',
+    title: 'Midnight Shaker',
+    category: 'Seasonal',
+    type: 'GRID',
+    gridColumns: ['Size', 'Espresso', 'Brown sugar', 'White chocolate', 'Milk', 'Top'],
+    gridRows: [
+      { label: '16oz', values: ['3 oz', '0.5 oz', '20 g', 'Fill to 11 oz line', 'Cinnamon'] },
+      { label: '20oz', values: ['3 oz', '0.5 oz', '20 g', 'Fill to 14 oz line', 'Cinnamon'] }
+    ],
+    notes: 'Shaken espresso with brown sugar, cinnamon and white chocolate. Iced only. Launching Thu Dec 31, 2026. Sizes: 16 oz ($6.93), 20 oz ($7.45). Both sizes use 3 oz espresso, 0.5 oz brown sugar and 20 g white chocolate, shaken. Only the milk line changes: 11 oz line in the 16 oz cup, 14 oz line in the 20 oz cup. Top with cinnamon.'
+  },
+  {
+    id: 'r-champagne-problem',
+    title: 'Champagne Problem',
+    category: 'Seasonal',
+    type: 'GRID',
+    gridColumns: ['Size', 'Monin White Peach', '1883 Passionfruit', 'Energy base'],
+    gridRows: [
+      { label: '16oz', values: ['0.75 oz', '0.75 oz', 'Fill to 11 oz line'] },
+      { label: '20oz', values: ['1 oz', '1 oz', 'Fill to 14 oz line'] },
+      { label: '24oz', values: ['1 oz', '1 oz', 'Fill to 16 oz line'] }
+    ],
+    notes: 'White peach and passion fruit energy. Iced only. Launching Thu Dec 31, 2026. Sizes: 16 oz ($4.50), 20 oz ($5.00), 24 oz ($5.75). Not offered in 12 oz.'
   }
 ];
